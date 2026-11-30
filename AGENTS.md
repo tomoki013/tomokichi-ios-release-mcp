@@ -2,7 +2,7 @@
 
 ## This repository
 
-`released-app-dev-mcp`（旧 `small-app-dev-mcp`）の実装リポジトリ。
+`tomokichi-ios-release-mcp`（旧 `released-app-dev-mcp`、さらに旧 `small-app-dev-mcp`）の実装リポジトリ。
 Small / Large の 2 Strategy を 1 つの MCP サーバー内に持つ。
 
 - Strategy 固有の分岐は `src/strategies/` にのみ置く。
@@ -19,9 +19,9 @@ Small / Large の 2 Strategy を 1 つの MCP サーバー内に持つ。
 - ツールの挙動・引数・description・生成 workflow の内容が変わったら必ず対象。
 - リリース（プラグイン再アップロード・tag）時は `Unreleased` を `## X.Y.Z - YYYY-MM-DD` に改名し、
   次の 4 箇所の version を同じ値に上げる:
-  `package.json` / `packages/released-app-dev-mcp/package.json` /
-  `.claude-plugin/plugin.json` / `packages/released-app-dev-mcp/src/index.ts`
-- プラグイン配布用バンドルは `pnpm --filter released-app-dev-mcp run bundle`（`dist/index.mjs`）。
+  `package.json` / `packages/tomokichi-ios-release-mcp/package.json` /
+  `.claude-plugin/plugin.json` / `packages/tomokichi-ios-release-mcp/src/index.ts`
+- プラグイン配布用バンドルは `pnpm --filter tomokichi-ios-release-mcp run bundle`（`dist/index.mjs`）。
 
 ## When working in a RELEASED iOS app repository
 

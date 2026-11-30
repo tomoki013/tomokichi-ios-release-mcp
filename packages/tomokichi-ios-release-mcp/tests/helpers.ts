@@ -46,7 +46,7 @@ export function createTestRepo(opts: TestRepoOptions = {}): string {
     if (opts.withProject) config.project = { path: 'App.xcodeproj', scheme: 'App' };
     saveConfig(dir, config);
     git(dir, 'add', '.');
-    git(dir, 'commit', '-m', 'chore: register with released-app-dev-mcp');
+    git(dir, 'commit', '-m', 'chore: register with tomokichi-ios-release-mcp');
   }
 
   return dir;

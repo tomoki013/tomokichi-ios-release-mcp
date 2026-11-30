@@ -17,7 +17,7 @@ import { syncRelease } from './tools/syncRelease.js';
 const PROJECT_DIR = process.env.APP_DEV_PROJECT_DIR ?? process.cwd();
 
 const server = new McpServer({
-  name: 'released-app-dev-mcp',
+  name: 'tomokichi-ios-release-mcp',
   version: '0.4.0',
 });
 

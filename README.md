@@ -1,7 +1,7 @@
 # Released App Development MCP
 
 App Store へ**一度でも正式公開された** iOS アプリの Git / GitHub / GitHub Actions / リリース運用を
-統括する MCP サーバー。パッケージ名は `released-app-dev-mcp`（旧 `small-app-dev-mcp`）。
+統括する MCP サーバー。パッケージ名は `tomokichi-ios-release-mcp`（旧 `released-app-dev-mcp`、さらに旧 `small-app-dev-mcp`）。
 
 **これは「Git 操作を増やすための MCP」ではなく、「公開済みアプリを壊さずにリリースするための MCP」である。**
 `git` をそのまま公開するラッパーではなく、`prepare_release` / `finish_release` / `start_hotfix` のように
@@ -225,7 +225,7 @@ Strategy は毎回推測せず、リポジトリに commit される設定ファ
 App Store に出る「このバージョンの最新情報」を後回しにさせない。`prepare_release` /
 `finish_release` / `finish_hotfix` は次のどちらかを満たすまで `✗` で止まる:
 
-1. `.appstore/<locale>/whats_new.txt`（[appstore-connect-mcp](https://github.com/tomoki013/appstore-connect-mcp) の SSOT）が
+1. `.appstore/<locale>/whats_new.txt`（[tomokichi-app-store-connect-mcp](https://github.com/tomoki013/tomokichi-app-store-connect-mcp) の SSOT）が
    **前回リリース（最新 `vX.Y.Z` tag）以降に変更され、空でない**
 2. `CHANGELOG.md` に `## X.Y.Z` 節がある（Markdown で管理する repo 向け）
 
@@ -318,7 +318,7 @@ spec の `name:` からプロジェクト名と scheme を推定する（`.app-d
 生成ファイルの先頭 2 行:
 
 ```yaml
-# managed-by: released-app-dev-mcp (see .app-dev-mcp.json)
+# managed-by: tomokichi-ios-release-mcp (see .app-dev-mcp.json)
 # template-version: 2
 ```
 
@@ -328,7 +328,7 @@ spec の `name:` からプロジェクト名と scheme を推定する（`.app-d
 - `doctor` は `template-version` を見て「テンプレートが新しくなった（`workflow_outdated`）」と
   「手で編集された（`workflow_edited`）」を区別して報告する。
 - 手編集を恒久的に守りたいファイルは 1 行目を
-  `# managed-by: released-app-dev-mcp (customized)` にする。以後は再生成対象から外れる
+  `# managed-by: tomokichi-ios-release-mcp (customized)` にする。以後は再生成対象から外れる
   （`migrate_strategy` でも触らない）。
 - `doctor` は自作 workflow も含めて `pull_request.branches` を見て、production / development /
   `release/*`（Large）向け PR にテストが走らない場合 `ci_pr_trigger_missing` を報告する。
@@ -394,7 +394,7 @@ MCP client 設定例:
   "mcpServers": {
     "released-app-dev": {
       "command": "node",
-      "args": ["/path/to/released-app-dev-mcp/packages/released-app-dev-mcp/dist/index.js"],
+      "args": ["/path/to/tomokichi-ios-release-mcp/packages/tomokichi-ios-release-mcp/dist/index.js"],
       "env": {
         "APP_DEV_PROJECT_DIR": "/path/to/your/ios-app",
         "GITHUB_TOKEN": "ghp_xxx"
@@ -412,7 +412,7 @@ GitHub 認証が一切無い場合、CI 状態確認 / PR 作成 / branch protec
 ```text
 packages/
 ├── git-core/                 # Git / GitHub / PR / Actions / project-detection / validation
-└── released-app-dev-mcp/
+└── tomokichi-ios-release-mcp/
     ├── src/core/             # config / context / checks / merge / release / state / status / files
     ├── src/strategies/       # types / base / small / large / registry
     ├── src/workflows/        # common templates + small / large

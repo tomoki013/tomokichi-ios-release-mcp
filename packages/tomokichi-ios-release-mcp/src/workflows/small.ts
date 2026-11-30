@@ -60,7 +60,7 @@ ${traceabilityStep()}
 
       - name: Next step
         run: |
-          echo "Git side is ready. Submit via App Store Connect (appstore-connect-mcp)," >> \${GITHUB_STEP_SUMMARY}
+          echo "Git side is ready. Submit via App Store Connect (tomokichi-app-store-connect-mcp)," >> \${GITHUB_STEP_SUMMARY}
           echo "then run finish_release once the version is live." >> \${GITHUB_STEP_SUMMARY}
 `,
     },

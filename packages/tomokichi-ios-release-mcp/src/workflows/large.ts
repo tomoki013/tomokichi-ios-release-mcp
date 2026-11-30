@@ -85,7 +85,7 @@ ${traceabilityStep()}
       - name: Next step
         run: |
           echo "Candidate built from \${GITHUB_REF_NAME}." >> \${GITHUB_STEP_SUMMARY}
-          echo "Upload/submit via App Store Connect (appstore-connect-mcp)." >> \${GITHUB_STEP_SUMMARY}
+          echo "Upload/submit via App Store Connect (tomokichi-app-store-connect-mcp)." >> \${GITHUB_STEP_SUMMARY}
 `,
     },
     {

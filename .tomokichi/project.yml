@@ -1,0 +1,20 @@
+version: 1
+project:
+  name: tomokichi-ios-release-mcp
+  type: mcp
+  owner: tomokichi
+repository:
+  default_branch: main
+mcp:
+  allowed:
+    - tomokichi-dev-rules-mcp
+    - tomokichi-ios-release-mcp
+checks:
+  required:
+    - typecheck
+    - test
+    - build
+    - secret-scan
+    - dependency-scan
+    - diff
+maturity: development
