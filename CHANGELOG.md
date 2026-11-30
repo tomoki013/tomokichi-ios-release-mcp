@@ -3,13 +3,16 @@
 このファイルの更新は **必須** です。`packages/*/src` を変更する commit / PR は、必ず
 `## Unreleased` に 1 行以上追加すること（`pnpm run check:changelog` と CI が検証する）。
 リリース時は `Unreleased` を `## X.Y.Z - YYYY-MM-DD` に改名し、
-`package.json` / `packages/released-app-dev-mcp/package.json` / `.claude-plugin/plugin.json` /
+`package.json` / `packages/tomokichi-ios-release-mcp/package.json` / `.claude-plugin/plugin.json` /
 `src/index.ts` の version を揃えて上げる。
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)。
 見出しは `Added` / `Changed` / `Fixed` / `Removed` / `Docs` を使う。
 
 ## Unreleased
+
+### Changed
+- MCP / Repository の名称を `tomokichi-ios-release-mcp` に統一し、旧 `released-app-dev-mcp` / `small-app-dev-mcp` の managed marker は互換のため認識し続ける。
 
 ## 0.4.0 - 2026-09-22
 

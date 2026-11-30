@@ -24,7 +24,7 @@ importers:
         specifier: ^5.6.3
         version: 5.9.3
 
-  packages/released-app-dev-mcp:
+  packages/tomokichi-ios-release-mcp:
     dependencies:
       '@app-dev/git-core':
         specifier: workspace:^

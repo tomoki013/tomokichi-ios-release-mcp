@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "released-app-dev-mcp": {
+    "tomokichi-ios-release-mcp": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/packages/released-app-dev-mcp/dist/index.js"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/packages/tomokichi-ios-release-mcp/dist/index.js"]
     }
   }
 }

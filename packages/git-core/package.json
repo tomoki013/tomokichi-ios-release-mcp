@@ -1,7 +1,7 @@
 {
   "name": "@app-dev/git-core",
   "version": "0.1.0",
-  "description": "Shared low-level Git / GitHub / Actions client library for small-app-dev-mcp and future team-app-dev-mcp",
+  "description": "Shared low-level Git / GitHub / Actions client library for Tomokichi iOS release tooling",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

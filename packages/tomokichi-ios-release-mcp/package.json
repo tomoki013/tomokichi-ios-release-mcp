@@ -1,11 +1,10 @@
 {
-  "name": "released-app-dev-mcp",
+  "name": "tomokichi-ios-release-mcp",
   "version": "0.4.0",
   "description": "MCP server that owns the Git/GitHub release workflow of iOS apps already published on the App Store — small and large branch strategies in one server.",
   "type": "module",
   "bin": {
-    "released-app-dev-mcp": "./dist/index.js",
-    "small-app-dev-mcp": "./dist/index.js"
+    "tomokichi-ios-release-mcp": "./dist/index.js"
   },
   "main": "./dist/index.js",
   "files": [

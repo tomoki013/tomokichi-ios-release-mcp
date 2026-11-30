@@ -119,7 +119,7 @@ export async function secretsCheck(ctx: ProjectContext, range: string): Promise<
   };
 }
 
-/** `.appstore/<locale>/whats_new.txt` — the App Store "What's New" text, as laid out by appstore-connect-mcp. */
+/** `.appstore/<locale>/whats_new.txt` — the App Store "What's New" text, as laid out by tomokichi-app-store-connect-mcp. */
 export const WHATS_NEW_PATH_RE = /^\.appstore\/[^/]+\/whats_new\.txt$/;
 
 export interface ReleaseNotesFile {
@@ -154,7 +154,7 @@ export async function changedReleaseNotes(ctx: ProjectContext, branch: string): 
  * Every App Store release carries a "What's New" text, and writing it after
  * the fact is how it ends up as "Bug fixes and improvements". So a release or
  * hotfix does not start until the notes for it exist on the branch being
- * shipped — either the SSOT files appstore-connect-mcp uploads, or (for repos
+ * shipped — either the SSOT files tomokichi-app-store-connect-mcp uploads, or (for repos
  * that keep notes in Markdown) a `## X.Y.Z` section in CHANGELOG.md.
  */
 export async function releaseNotesCheck(ctx: ProjectContext, branch: string, version?: string): Promise<ValidationCheck> {

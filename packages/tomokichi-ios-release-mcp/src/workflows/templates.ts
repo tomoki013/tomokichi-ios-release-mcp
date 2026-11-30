@@ -10,20 +10,30 @@ export const TEMPLATE_VERSION = 2;
 /**
  * First line of every file this MCP writes. setup_repository checks for one of
  * these to tell "safe to regenerate" apart from a hand-written file with the
- * same name. The small-app-dev-mcp markers stay recognised so repositories set
- * up by the previous version keep upgrading cleanly instead of being skipped.
+ * same name. The released-app-dev-mcp and small-app-dev-mcp markers stay
+ * recognised so repositories set up by previous versions keep upgrading
+ * cleanly instead of being skipped.
  *
  * Replace the parenthesised part with "(customized)" to keep hand edits: the
  * file is still recognised as ours, but never regenerated.
  */
-export const MANAGED_MARKER_YAML = '# managed-by: released-app-dev-mcp (see .app-dev-mcp.json)';
-export const MANAGED_MARKER_MD = '<!-- managed-by: released-app-dev-mcp (see .app-dev-mcp.json) -->';
-export const LEGACY_MARKER_YAML = '# managed-by: small-app-dev-mcp (see .appdev.yml)';
-export const LEGACY_MARKER_MD = '<!-- managed-by: small-app-dev-mcp (see .appdev.yml) -->';
+export const MANAGED_MARKER_YAML = '# managed-by: tomokichi-ios-release-mcp (see .app-dev-mcp.json)';
+export const MANAGED_MARKER_MD = '<!-- managed-by: tomokichi-ios-release-mcp (see .app-dev-mcp.json) -->';
+export const LEGACY_RELEASED_MARKER_YAML = '# managed-by: released-app-dev-mcp (see .app-dev-mcp.json)';
+export const LEGACY_RELEASED_MARKER_MD = '<!-- managed-by: released-app-dev-mcp (see .app-dev-mcp.json) -->';
+export const LEGACY_SMALL_MARKER_YAML = '# managed-by: small-app-dev-mcp (see .appdev.yml)';
+export const LEGACY_SMALL_MARKER_MD = '<!-- managed-by: small-app-dev-mcp (see .appdev.yml) -->';
 
-export const MANAGED_MARKERS = [MANAGED_MARKER_YAML, MANAGED_MARKER_MD, LEGACY_MARKER_YAML, LEGACY_MARKER_MD];
+export const MANAGED_MARKERS = [
+  MANAGED_MARKER_YAML,
+  MANAGED_MARKER_MD,
+  LEGACY_RELEASED_MARKER_YAML,
+  LEGACY_RELEASED_MARKER_MD,
+  LEGACY_SMALL_MARKER_YAML,
+  LEGACY_SMALL_MARKER_MD,
+];
 
-const MANAGED_MARKER_RE = /^(#|<!--) managed-by: (released|small)-app-dev-mcp\b/;
+const MANAGED_MARKER_RE = /^(#|<!--) managed-by: (tomokichi-ios-release-mcp|released-app-dev-mcp|small-app-dev-mcp)\b/;
 const CUSTOMIZED_RE = /\(customized\)/i;
 const TEMPLATE_VERSION_RE = /template-version:\s*(\d+)/;
 
@@ -128,7 +138,7 @@ export function buildStep(project: DetectedProject, indent = '      '): string {
 /**
  * Archives without code signing: it proves the app can be archived without
  * pulling signing certificates into CI. Real signing, TestFlight upload and
- * App Store submission are appstore-connect-mcp's job, not this MCP's.
+ * App Store submission are tomokichi-app-store-connect-mcp's job, not this MCP's.
  */
 export function archiveStep(project: DetectedProject, indent = '      '): string {
   return [

@@ -89,7 +89,7 @@ test('workflows: a hand-edited managed workflow is kept, diffed on dry run, and 
 test('workflows: a "(customized)" workflow is never regenerated', async () => {
   const dir = await readyRepo();
   const customized = readCi(dir)
-    .replace(/^# managed-by: .*$/m, '# managed-by: released-app-dev-mcp (customized)')
+    .replace(/^# managed-by: .*$/m, '# managed-by: tomokichi-ios-release-mcp (customized)')
     .replace('      - name: Build', '      - name: Lint\n        run: swiftlint\n\n      - name: Build');
   writeFileSync(join(dir, CI), customized);
   commitAll(dir, 'ci: customize');
@@ -144,4 +144,27 @@ test('doctor: a workflow without a branch filter covers every pull request', asy
 
   const diagnosis = await doctor(await ctxFor(dir));
   assert.doesNotMatch(diagnosis, /ci_pr_trigger_missing/);
+});
+
+test('workflows: every shell line stays inside its `run: |` block', async () => {
+  for (const strategy of ['small', 'large'] as const) {
+    const dir = await readyRepo(strategy);
+    const files = git(dir, 'ls-files', '.github/workflows').trim().split('\n').filter((f) => f.endsWith('.yml'));
+    assert.ok(files.length > 0, `${strategy}: no workflows generated`);
+    for (const file of files) {
+      const lines = readFileSync(join(dir, file), 'utf-8').split('\n');
+      let blockIndent = -1;
+      for (const [i, line] of lines.entries()) {
+        const indent = line.length - line.trimStart().length;
+        if (/^\s*(- )?run: \|\s*$/.test(line)) {
+          blockIndent = indent + (line.trimStart().startsWith('- ') ? 2 : 0);
+          continue;
+        }
+        if (blockIndent >= 0 && line.trim() !== '' && indent <= blockIndent) blockIndent = -1;
+        if (/^\s*echo /.test(line)) {
+          assert.ok(blockIndent >= 0, `${strategy} ${file}:${i + 1} echo escaped its run block: ${line}`);
+        }
+      }
+    }
+  }
 });
