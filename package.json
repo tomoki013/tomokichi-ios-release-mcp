@@ -11,5 +11,5 @@
   "engines": {
     "node": ">=18"
   },
-  "packageManager": "pnpm@11.11.0"
+  "packageManager": "pnpm@12.28.0"
 }

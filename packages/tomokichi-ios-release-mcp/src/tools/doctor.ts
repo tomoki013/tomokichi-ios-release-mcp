@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import { highestVersionTag } from '@app-dev/git-core';
 import { releaseNotesCheck } from '../core/checks.js';
 import { CONFIG_FILENAME } from '../core/config.js';
