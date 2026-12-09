@@ -12,6 +12,7 @@
 ## Unreleased
 
 ### Changed
+- 依存を最新へ更新（MCP SDK 1.32、zod 4、js-yaml 5、simple-git 4、@octokit/rest 22、TypeScript 7）。js-yaml 5 は default export が無いため `import * as yaml` に変更。Node / pnpm は `mise.toml` で固定し、CI も mise で揃える。
 - MCP / Repository の名称を `tomokichi-ios-release-mcp` に統一し、旧 `released-app-dev-mcp` / `small-app-dev-mcp` の managed marker は互換のため認識し続ける。
 
 ## 0.4.0 - 2026-09-22
