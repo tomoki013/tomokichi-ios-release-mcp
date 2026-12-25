@@ -1,96 +1,115 @@
-import { execFileSync } from 'node:child_process';
-import { GitClient, GitHubClient, parseOwnerRepo, detectProject, type DetectedProject } from '@app-dev/git-core';
-import { createStrategy, type Strategy } from '../strategies/index.js';
-import { CONFIG_FILENAME, loadConfig, type AppDevConfig } from './config.js';
+import { execFile } from 'node:child_process';
+import { detectProject, GitClient, GitHubClient, parseOwnerRepo, type DetectedProject, type GitHubPort } from '@app-dev/git-core';
+import { STRATEGIES, type Strategy } from '../strategies/index.js';
+import { CONFIG_FILENAME, loadConfig, type AppDevConfig, type LoadedConfig } from './config.js';
+import { blocked, type ToolResult } from './result.js';
 
 export interface ProjectContext {
-  cwd: string;
+  /** Root of the working tree. */
+  root: string;
+  isRepo: boolean;
   config: AppDevConfig;
-  configFound: boolean;
-  configPath: string;
-  configFromLegacy: boolean;
+  configSource: LoadedConfig['source'];
   configErrors: string[];
+  /** Registered through setup_repository (a legacy .appdev.yml does not count). */
+  managed: boolean;
   strategy: Strategy;
   git: GitClient;
-  githubToken: string | null;
+  /** Null when GitHub can't be used; `githubUnavailable` says why. */
+  github: GitHubPort | null;
+  githubUnavailable: string | null;
+  /** origin points at github.com, whether or not we have credentials for it. */
+  onGitHub: boolean;
 }
 
 export interface BuildContextOptions {
-  /** Explicit token; `null` disables GitHub entirely (tests, offline use). Omit to resolve from the environment. */
-  githubToken?: string | null;
+  /** Overrides GitHub access; `null` disables it (tests, offline use). */
+  github?: GitHubPort | null;
 }
 
 export const GITHUB_TOKEN_HINT = 'set GITHUB_TOKEN (repo scope) or sign in with `gh auth login`';
 
 export async function buildContext(cwd: string, opts: BuildContextOptions = {}): Promise<ProjectContext> {
-  const { config, found, path, fromLegacy, errors } = loadConfig(cwd);
+  const topLevel = await new GitClient(cwd).topLevel();
+  const root = topLevel ?? cwd;
+  const git = new GitClient(root);
+  const { config, source, errors } = await loadConfig(root, git);
+  const remoteUrl = topLevel ? await git.remoteUrl() : null;
+  const ownerRepo = remoteUrl ? parseOwnerRepo(remoteUrl) : null;
+
+  let github = opts.github ?? null;
+  let githubUnavailable: string | null = null;
+  if (opts.github === undefined && ownerRepo) {
+    const token = await resolveGitHubToken();
+    if (token) github = new GitHubClient({ ...ownerRepo, token });
+  }
+  if (!github) {
+    githubUnavailable = !remoteUrl
+      ? 'no "origin" remote'
+      : !ownerRepo
+        ? 'origin is not a github.com repository'
+        : `no GitHub credentials — ${GITHUB_TOKEN_HINT}`;
+  }
+
   return {
-    cwd,
+    root,
+    isRepo: topLevel !== null,
     config,
-    configFound: found,
-    configPath: path,
-    configFromLegacy: fromLegacy,
+    configSource: source,
     configErrors: errors,
-    strategy: createStrategy(config),
-    git: new GitClient(cwd),
-    githubToken: opts.githubToken !== undefined ? opts.githubToken : resolveGitHubToken(),
+    managed: source === 'file' || source === 'production-branch',
+    strategy: STRATEGIES[config.strategy].create(config.branches),
+    git,
+    github,
+    githubUnavailable,
+    onGitHub: ownerRepo !== null || github !== null,
   };
 }
 
 /** GITHUB_TOKEN / GH_TOKEN first; otherwise whatever `gh` is already signed in with. */
-export function resolveGitHubToken(): string | null {
-  const fromEnv = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
-  if (fromEnv) return fromEnv;
-  try {
-    const token = execFileSync('gh', ['auth', 'token'], { encoding: 'utf-8', timeout: 5_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return token || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Every release/hotfix tool refuses to act on a repository that hasn't been
- * registered: without a committed strategy we'd be guessing at the branch
- * model of a shipped app, which is precisely the guessing this MCP removes.
- */
-export function requireManaged(ctx: ProjectContext): string | null {
-  if (ctx.configFound && !ctx.configFromLegacy) return null;
-  const reason = ctx.configFromLegacy
-    ? `This repository still uses the legacy .appdev.yml and has no ${CONFIG_FILENAME}.`
-    : `This repository has no ${CONFIG_FILENAME} — it is an unmanaged released app.`;
-  return [
-    reason,
-    '',
-    'Run setup_repository first so the Git strategy (small or large) is recorded in the repository',
-    'instead of being guessed per session.',
-  ].join('\n');
-}
-
-/**
- * Resolves project info with config > auto-detection > null priority.
- * `path`/`scheme` from the config (if set) are passed straight through to
- * detection as overrides, so bundleId/version/buildNumber are always looked
- * up against whichever project/scheme actually applies.
- */
-export async function resolveProject(ctx: ProjectContext): Promise<DetectedProject | null> {
-  return detectProject(ctx.cwd, {
-    path: ctx.config.project.path,
-    scheme: ctx.config.project.scheme,
+function resolveGitHubToken(): Promise<string | null> {
+  const fromEnv = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  if (fromEnv) return Promise.resolve(fromEnv);
+  return new Promise((resolve) => {
+    execFile('gh', ['auth', 'token'], { timeout: 5_000 }, (error, stdout) => resolve(error ? null : stdout.trim() || null));
   });
 }
 
-export async function resolveGitHubClient(ctx: ProjectContext): Promise<GitHubClient> {
-  if (!ctx.githubToken) {
-    throw new Error(`No GitHub credentials found — ${GITHUB_TOKEN_HINT}.`);
+/**
+ * Every tool that changes something goes through here first. A repository that
+ * isn't registered, or whose config can't be read, would leave us guessing at
+ * the branch model of a shipped app — so nothing happens. Then origin is
+ * fetched, and if that fails nothing happens either: acting on stale refs is
+ * how a version gets tagged on a commit that was never on origin.
+ */
+export async function requireReady(ctx: ProjectContext): Promise<ToolResult | null> {
+  if (!ctx.isRepo) return blocked('This directory is not a Git repository.');
+  if (ctx.configErrors.length > 0) {
+    return blocked(
+      ...ctx.configErrors.map((e) => `✗ ${e}`),
+      '',
+      'Nothing was changed: with an unreadable config the Git strategy would be a guess. Fix the file and retry.',
+    );
   }
-  const remoteUrl = await ctx.git.remoteUrl();
-  if (!remoteUrl) {
-    throw new Error('No "origin" remote found in this repository.');
+  if (!ctx.managed) {
+    return blocked(
+      ctx.configSource === 'legacy'
+        ? `This repository still uses the legacy .appdev.yml and has no ${CONFIG_FILENAME}.`
+        : `This repository has no ${CONFIG_FILENAME} — it is an unmanaged released app.`,
+      '',
+      'Run setup_repository first so the Git strategy is recorded in the repository instead of being guessed per session.',
+    );
   }
-  const ownerRepo = parseOwnerRepo(remoteUrl);
-  if (!ownerRepo) {
-    throw new Error(`Could not parse a GitHub owner/repo from remote URL: ${remoteUrl}`);
+  if (await ctx.git.hasRemote()) {
+    try {
+      await ctx.git.fetch();
+    } catch (err: any) {
+      return blocked(`✗ Could not fetch origin — ${err.message}`, '', 'Nothing was changed: the state of origin has to be known first.');
+    }
   }
-  return new GitHubClient({ ...ownerRepo, token: ctx.githubToken });
+  return null;
+}
+
+export function resolveProject(ctx: ProjectContext, opts: { allowXcodebuild?: boolean } = {}): Promise<DetectedProject | null> {
+  return detectProject(ctx.root, { ...ctx.config.project, ...opts });
 }

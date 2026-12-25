@@ -8,6 +8,12 @@ Small / Large の 2 Strategy を 1 つの MCP サーバー内に持つ。
 - Strategy 固有の分岐は `src/strategies/` にのみ置く。
   `if (strategy === 'small')` をツールや Core に散らさないこと。
 - Git / GitHub の low-level 実装は `packages/git-core` と `src/core/` に集約する。
+- Strategy は branch 名から決まる純粋なデータ。Git に触らせない。検証は `src/core/readiness.ts`、
+  merge / push は `src/core/publish.ts` の `publishMerge`、tag と後始末は `src/core/ship.ts` の `closeOut` に 1 実装だけ置く。
+- 守るべき不変条件: **origin が正本**（書き込み系は最初に fetch し、失敗したら何もしない）/
+  **push が通るまでローカルを動かさない** / **merge のために checkout しない** /
+  **途中で失敗しても再実行で続きから完了できる** / 拒否は `blocked()`（MCP の `isError`）で返す。
+- GitHub は `GitHubPort` 越しに使う。PR 経由のフローを変えたら `tests/hosted-*.test.ts` に足す。
 - 変更後は `pnpm run build && pnpm run test`（Node 22+ / Git 2.38+）。
 
 ### アップデート情報の更新は必須
@@ -20,7 +26,7 @@ Small / Large の 2 Strategy を 1 つの MCP サーバー内に持つ。
 - リリース（プラグイン再アップロード・tag）時は `Unreleased` を `## X.Y.Z - YYYY-MM-DD` に改名し、
   次の 4 箇所の version を同じ値に上げる:
   `package.json` / `packages/tomokichi-ios-release-mcp/package.json` /
-  `.claude-plugin/plugin.json` / `packages/tomokichi-ios-release-mcp/src/index.ts`
+  `.claude-plugin/plugin.json` / `packages/tomokichi-ios-release-mcp/src/version.ts`（一致は `check:version` が検証する）
 - プラグイン配布用バンドルは `pnpm --filter tomokichi-ios-release-mcp run bundle`（`dist/index.mjs`）。
 
 ## When working in a RELEASED iOS app repository
@@ -43,6 +49,8 @@ Small / Large の 2 Strategy を 1 つの MCP サーバー内に持つ。
    `prepare_release` / `finish_release` / `finish_hotfix` は未記載だと停止する。
    「Bug fixes and improvements」だけで済ませない。`release.requireReleaseNotes: false` を
    勝手に設定して回避しない。
+7. `finish_release` / `finish_hotfix` の `app_store_live: true` は、その版が App Store で公開済みだと
+   ユーザーまたは App Store Connect で確認できたときだけ渡す。
 
 未公開アプリ（`lifecycle = development`）にはこの Policy を強制しない。
 初回 App Store Release 完了時点で `setup_repository` により管理下へ移行する。

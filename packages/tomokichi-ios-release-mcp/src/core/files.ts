@@ -3,11 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { parseManagedHeader, TEMPLATE_VERSION } from '../workflows/index.js';
-
-export interface StepResult {
-  ok: boolean;
-  line: string;
-}
+import type { Step } from './result.js';
 
 export interface WriteManagedOptions {
   dryRun: boolean;
@@ -26,7 +22,7 @@ const MAX_DIFF_LINES = 60;
  * MCP didn't generate, that is marked "(customized)", or that differs from the
  * template and `overwrite` was not requested.
  */
-export function writeManagedFile(cwd: string, relPath: string, content: string, opts: WriteManagedOptions): StepResult {
+export function writeManagedFile(cwd: string, relPath: string, content: string, opts: WriteManagedOptions): Step {
   const targetPath = join(cwd, relPath);
   const name = basename(relPath);
 
@@ -82,7 +78,7 @@ export function isManagedFile(path: string): boolean {
 
 /** `git diff` between the file on disk and the content the template would write. Git is always present: this MCP cannot run without it. */
 export function unifiedDiff(existingPath: string, nextContent: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'released-app-mcp-diff-'));
+  const dir = mkdtempSync(join(tmpdir(), 'ios-release-diff-'));
   const nextPath = join(dir, basename(existingPath));
   try {
     writeFileSync(nextPath, nextContent, 'utf-8');
@@ -114,16 +110,4 @@ function indent(text: string, prefix = '      '): string {
     .split('\n')
     .map((line) => `${prefix}${line}`)
     .join('\n');
-}
-
-/** Appends `entry` to .gitignore when it isn't already ignored, creating the file if needed. */
-export function ensureGitignoreEntry(cwd: string, entry: string, dryRun: boolean): StepResult {
-  const path = join(cwd, '.gitignore');
-  const existing = existsSync(path) ? readFileSync(path, 'utf-8') : '';
-  if (existing.split('\n').some((line) => line.trim() === entry)) {
-    return { ok: true, line: `.gitignore already ignores ${entry}` };
-  }
-  const next = existing && !existing.endsWith('\n') ? `${existing}\n${entry}\n` : `${existing}${entry}\n`;
-  if (!dryRun) writeFileSync(path, next, 'utf-8');
-  return { ok: true, line: `.gitignore updated to ignore ${entry} (local release-state cache)` };
 }

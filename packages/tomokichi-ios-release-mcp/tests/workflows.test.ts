@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { doctor } from '../src/tools/doctor.js';
-import { setupRepository } from '../src/tools/setupRepository.js';
+import { doctor, setupRepository } from './tools.js';
 import { commitAll, createTestRepo, ctxFor, git } from './helpers.js';
 
 const CI = '.github/workflows/ci.yml';

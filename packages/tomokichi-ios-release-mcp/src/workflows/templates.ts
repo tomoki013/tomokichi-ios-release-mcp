@@ -5,7 +5,7 @@ import type { DetectedProject } from '@app-dev/git-core';
  * second line of every managed file, so doctor can tell "the template moved
  * on" (older number) apart from "someone edited this file" (same number).
  */
-export const TEMPLATE_VERSION = 2;
+export const TEMPLATE_VERSION = 3;
 
 /**
  * First line of every file this MCP writes. setup_repository checks for one of
@@ -19,19 +19,6 @@ export const TEMPLATE_VERSION = 2;
  */
 export const MANAGED_MARKER_YAML = '# managed-by: tomokichi-ios-release-mcp (see .app-dev-mcp.json)';
 export const MANAGED_MARKER_MD = '<!-- managed-by: tomokichi-ios-release-mcp (see .app-dev-mcp.json) -->';
-export const LEGACY_RELEASED_MARKER_YAML = '# managed-by: released-app-dev-mcp (see .app-dev-mcp.json)';
-export const LEGACY_RELEASED_MARKER_MD = '<!-- managed-by: released-app-dev-mcp (see .app-dev-mcp.json) -->';
-export const LEGACY_SMALL_MARKER_YAML = '# managed-by: small-app-dev-mcp (see .appdev.yml)';
-export const LEGACY_SMALL_MARKER_MD = '<!-- managed-by: small-app-dev-mcp (see .appdev.yml) -->';
-
-export const MANAGED_MARKERS = [
-  MANAGED_MARKER_YAML,
-  MANAGED_MARKER_MD,
-  LEGACY_RELEASED_MARKER_YAML,
-  LEGACY_RELEASED_MARKER_MD,
-  LEGACY_SMALL_MARKER_YAML,
-  LEGACY_SMALL_MARKER_MD,
-];
 
 const MANAGED_MARKER_RE = /^(#|<!--) managed-by: (tomokichi-ios-release-mcp|released-app-dev-mcp|small-app-dev-mcp)\b/;
 const CUSTOMIZED_RE = /\(customized\)/i;
@@ -63,6 +50,20 @@ export interface GeneratedFile {
   content: string;
 }
 
+/** Project and scheme names may contain spaces ("My App"), quotes or shell metacharacters. */
+export function shellQuote(value: string): string {
+  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Branch names are plain YAML scalars unless they start with, or contain, something special. */
+export function yamlScalar(value: string): string {
+  return /^[A-Za-z][\w./-]*$/.test(value) ? value : `'${value.replace(/'/g, "''")}'`;
+}
+
+/** The workflows only read the repository, whatever the default token permissions are. */
+export const READ_ONLY_PERMISSIONS = `permissions:
+  contents: read`;
+
 export function xcodeFlag(project: DetectedProject): string {
   return project.projectType === 'xcworkspace' ? '-workspace' : '-project';
 }
@@ -75,7 +76,7 @@ export function xcodeFlag(project: DetectedProject): string {
  */
 export function checkoutSteps(project: DetectedProject, opts: { ref?: string } = {}, indent = '      '): string {
   const lines = [`${indent}- uses: actions/checkout@v4`];
-  if (opts.ref) lines.push(`${indent}  with:`, `${indent}    ref: ${opts.ref}`);
+  if (opts.ref) lines.push(`${indent}  with:`, `${indent}    ref: ${yamlScalar(opts.ref)}`);
   lines.push(
     '',
     `${indent}- name: Select Xcode`,
@@ -128,8 +129,8 @@ export function buildStep(project: DetectedProject, indent = '      '): string {
     `${indent}- name: Build`,
     `${indent}  run: |`,
     `${indent}    xcodebuild \\`,
-    `${indent}      ${xcodeFlag(project)} ${project.projectPath} \\`,
-    `${indent}      -scheme ${project.scheme} \\`,
+    `${indent}      ${xcodeFlag(project)} ${shellQuote(project.projectPath)} \\`,
+    `${indent}      -scheme ${shellQuote(project.scheme ?? '')} \\`,
     `${indent}      -destination 'generic/platform=iOS Simulator' \\`,
     `${indent}      build`,
   ].join('\n');
@@ -145,8 +146,8 @@ export function archiveStep(project: DetectedProject, indent = '      '): string
     `${indent}- name: Archive`,
     `${indent}  run: |`,
     `${indent}    xcodebuild archive \\`,
-    `${indent}      ${xcodeFlag(project)} ${project.projectPath} \\`,
-    `${indent}      -scheme ${project.scheme} \\`,
+    `${indent}      ${xcodeFlag(project)} ${shellQuote(project.projectPath)} \\`,
+    `${indent}      -scheme ${shellQuote(project.scheme ?? '')} \\`,
     `${indent}      -archivePath build/App.xcarchive \\`,
     `${indent}      CODE_SIGNING_ALLOWED=NO`,
   ].join('\n');
@@ -163,7 +164,7 @@ export function traceabilityStep(indent = '      '): string {
 }
 
 export function branchList(branches: string[], indent = '      '): string {
-  return branches.map((b) => `${indent}- ${b}`).join('\n');
+  return branches.map((b) => `${indent}- ${yamlScalar(b)}`).join('\n');
 }
 
 /** CI is identical in shape for both strategies — only the branch lists differ. */
@@ -185,6 +186,13 @@ ${branchList(opts.pullRequestBranches)}
   push:
     branches:
 ${branchList(opts.pushBranches)}
+
+${READ_ONLY_PERMISSIONS}
+
+# A newer push to the same pull request makes the running build pointless.
+concurrency:
+  group: ci-\${{ github.ref }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -211,6 +219,6 @@ Feature PR  -> target the development branch, never the production branch.
 
 - [ ] CI passing
 - [ ] Tested on a physical device
-- [ ] (Release/Hotfix) finish_release / finish_hotfix will be run after the App Store release is live
+- [ ] (Release/Hotfix) finish_release / finish_hotfix (app_store_live: true) will be run after the App Store release is live
 `;
 }

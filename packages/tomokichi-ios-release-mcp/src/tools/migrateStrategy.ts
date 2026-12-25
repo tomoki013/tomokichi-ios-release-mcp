@@ -1,166 +1,116 @@
 import { existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { CONFIG_FILENAME, isStrategyName, saveConfig, type AppDevConfig, type StrategyName } from '../core/config.js';
-import { requireManaged, resolveProject, type ProjectContext } from '../core/context.js';
-import { isManagedFile, writeManagedFile, type StepResult } from '../core/files.js';
-import { createStrategy, activeReleaseBranches } from '../strategies/index.js';
+import { branchProblem, candidatesInFlight, listHotfixes } from '../core/branches.js';
+import { CONFIG_FILENAME, saveConfig, type AppDevConfig } from '../core/config.js';
+import { requireReady, resolveProject, type ProjectContext } from '../core/context.js';
+import { isManagedFile, writeManagedFile } from '../core/files.js';
+import { blocked, done, formatSteps, type Step, type ToolResult } from '../core/result.js';
+import { loadState } from '../core/state.js';
+import { STRATEGIES, type StrategyName } from '../strategies/index.js';
 import { workflowsFor } from '../workflows/index.js';
 
 export interface MigrateStrategyOptions {
-  to: string;
+  to: StrategyName;
   /** Defaults to true — a migration always shows its plan before it touches anything. */
   dryRun?: boolean;
   /** Required for the lossy large -> small direction. */
   confirm?: boolean;
 }
 
-export async function migrateStrategy(ctx: ProjectContext, opts: MigrateStrategyOptions): Promise<string> {
-  const unmanaged = requireManaged(ctx);
-  if (unmanaged) return unmanaged;
-
-  if (!isStrategyName(opts.to)) {
-    return `Unknown strategy "${opts.to}". Valid values: "small", "large".`;
-  }
+/** Validates everything first and only then writes, so a refused migration leaves nothing half-switched. */
+export async function migrateStrategy(ctx: ProjectContext, { to, dryRun = true, confirm = false }: MigrateStrategyOptions): Promise<ToolResult> {
+  const notReady = await requireReady(ctx);
+  if (notReady) return notReady;
   const from = ctx.config.strategy;
-  const to: StrategyName = opts.to;
-  if (from === to) return `This repository is already on the "${to}" strategy. Nothing to migrate.`;
+  if (from === to) return done(`This repository is already on the "${to}" strategy. Nothing to migrate.`);
 
-  const dryRun = opts.dryRun ?? true;
-  const oldDevelopment = ctx.strategy.developmentBranch;
-  const newConfig: AppDevConfig = {
+  const { git } = ctx;
+  const config: AppDevConfig = {
     ...ctx.config,
     strategy: to,
-    branches: { ...ctx.config.branches, development: to === 'large' ? 'develop' : 'release' },
+    branches: { ...ctx.config.branches, development: STRATEGIES[to].defaultDevelopmentBranch },
   };
-  const newStrategy = createStrategy(newConfig);
-  const newDevelopment = newStrategy.developmentBranch;
+  const next = STRATEGIES[to].create(config.branches);
+  const oldDevelopment = await git.resolveBranch(ctx.strategy.developmentBranch);
+  const newDevelopment = await git.resolveBranch(next.developmentBranch);
+  const givesUpCandidates = ctx.strategy.candidatePrefix !== null && next.candidatePrefix === null;
 
-  if (to === 'small') {
-    const blockers = await largeToSmallBlockers(ctx);
-    if (blockers.length > 0) {
-      return [
-        `migrate_strategy(to: "small") — blocked.`,
-        '',
-        ...blockers.map((b) => `✗ ${b}`),
-        '',
-        'large -> small collapses develop and every release candidate into a single line.',
-        'Land or close the work above first.',
-      ].join('\n');
-    }
-    if (!opts.confirm) {
-      return [
-        `migrate_strategy(to: "small") — confirmation required.`,
-        '',
-        `Going large -> small merges "${oldDevelopment}" into "${newDevelopment}" and gives up the`,
-        'per-version release candidate branch. That is not reversible by re-running the tool.',
-        '',
-        `Re-run with confirm: true (and dry_run: false) once you are sure.`,
-      ].join('\n');
-    }
+  const blockers: string[] = [];
+  if (ctx.configSource !== 'file') blockers.push(`${CONFIG_FILENAME} is not in the working tree — check out a branch that has it`);
+  const problem = branchProblem(oldDevelopment);
+  if (problem) blockers.push(problem);
+  if (newDevelopment.state !== 'missing' && oldDevelopment.tip) {
+    const carried = newDevelopment.tip !== null && (await git.isAncestor(oldDevelopment.tip, newDevelopment.tip));
+    if (!carried) blockers.push(`"${newDevelopment.branch}" already exists without everything on "${oldDevelopment.branch}" — merge it in first`);
+  }
+  if (newDevelopment.state === 'missing') {
+    const nested = await git.listBranches(`${newDevelopment.branch}/`);
+    if (nested.length) blockers.push(`Git cannot create "${newDevelopment.branch}" while these branches exist: ${nested.join(', ')} — delete the finished ones`);
+  }
+  if (givesUpCandidates) {
+    const open = (await candidatesInFlight(ctx)).map((c) => c.branch);
+    if (open.length) blockers.push(`release candidate branch(es) still in flight: ${open.join(', ')}`);
+    const hotfixes = (await listHotfixes(ctx, await loadState(ctx))).filter((h) => h.stage !== 'shipped').map((h) => h.branch);
+    if (hotfixes.length) blockers.push(`hotfix branch(es) still open: ${hotfixes.join(', ')}`);
+  }
+  if (!dryRun && !(await git.workingTreeStatus()).clean) blockers.push('working tree is dirty');
+  if (blockers.length) {
+    return blocked(`migrate_strategy(to: "${to}") — blocked.`, '', ...blockers.map((b) => `✗ ${b}`), '', 'Nothing was changed.');
+  }
+  if (givesUpCandidates && !dryRun && !confirm) {
+    return blocked(
+      `migrate_strategy(to: "${to}") — confirmation required.`,
+      '',
+      `This gives up the per-version release candidate branches and moves "${oldDevelopment.branch}" to "${newDevelopment.branch}".`,
+      'Ask the user, then re-run with confirm: true and dry_run: false.',
+    );
   }
 
-  const steps: StepResult[] = [];
-
-  // 1. development branch carry-over.
-  const oldExists = await ctx.git.localBranchExists(oldDevelopment);
-  const newExists = await ctx.git.localBranchExists(newDevelopment);
-  if (newExists) {
-    if (oldExists) {
-      const preview = await ctx.git.previewMerge(newDevelopment, oldDevelopment);
-      steps.push({
-        ok: preview.state !== 'conflict',
-        line:
-          preview.state === 'up-to-date'
-            ? `"${newDevelopment}" already contains "${oldDevelopment}"`
-            : preview.state === 'conflict'
-              ? `"${newDevelopment}" exists and conflicts with "${oldDevelopment}" (${preview.conflictingFiles.join(', ')}) — merge it manually first`
-              : `"${newDevelopment}" exists — merge "${oldDevelopment}" into it manually to carry the work over`,
-      });
-    } else {
-      steps.push({ ok: true, line: `"${newDevelopment}" already exists` });
-    }
-  } else if (!oldExists) {
-    steps.push({ ok: false, line: `neither "${oldDevelopment}" nor "${newDevelopment}" exists — run setup_repository` });
+  const steps: Step[] = [];
+  if (newDevelopment.state === 'missing') {
+    if (!dryRun) await git.createBranch(newDevelopment.branch, oldDevelopment.tip!);
+    steps.push({ ok: true, line: `"${newDevelopment.branch}" created from "${oldDevelopment.branch}" (full history carried over)` });
   } else {
-    if (!dryRun) {
-      const original = await ctx.git.currentBranch();
-      await ctx.git.createBranch(newDevelopment, oldDevelopment);
-      if (original && original !== newDevelopment) await ctx.git.checkout(original).catch(() => undefined);
-    }
-    steps.push({ ok: true, line: `"${newDevelopment}" created from "${oldDevelopment}" (full history carried over)` });
+    steps.push({ ok: true, line: `"${newDevelopment.branch}" already contains "${oldDevelopment.branch}"` });
   }
 
-  // 2. config.
-  if (!dryRun) saveConfig(ctx.cwd, newConfig);
-  steps.push({ ok: true, line: `${CONFIG_FILENAME}: strategy ${from} -> ${to}, development branch "${newDevelopment}"` });
+  if (!dryRun) saveConfig(ctx.root, config);
+  steps.push({ ok: true, line: `${CONFIG_FILENAME}: strategy ${from} -> ${to}, development branch "${newDevelopment.branch}"` });
 
-  // 3. workflows: write the new set, retire the managed files the new set doesn't use.
-  const project = await resolveProject(ctx);
-  if (!project || !project.scheme) {
+  const project = await resolveProject(ctx, { allowXcodebuild: true });
+  if (!project?.scheme) {
     steps.push({ ok: false, line: 'could not detect the Xcode project — workflows not regenerated' });
   } else {
-    // A strategy change rewrites the branch lists, so the managed files must
-    // move; the default dry run shows the diff before anything is replaced.
-    const nextFiles = workflowsFor(project, newConfig);
-    for (const file of nextFiles) steps.push(writeManagedFile(ctx.cwd, file.path, file.content, { dryRun, overwrite: true }));
-
-    const keep = new Set(nextFiles.map((f) => f.path));
-    for (const file of workflowsFor(project, ctx.config)) {
-      if (keep.has(file.path)) continue;
-      const abs = join(ctx.cwd, file.path);
-      if (!existsSync(abs)) continue;
-      if (!isManagedFile(abs)) {
-        steps.push({ ok: false, line: `left custom ${file.path} in place — it belongs to the old strategy` });
+    // The branch lists change, so managed files have to move; the dry run shows the diff first.
+    const files = workflowsFor(project, config);
+    for (const file of files) steps.push(writeManagedFile(ctx.root, file.path, file.content, { dryRun, overwrite: true }));
+    for (const { path } of workflowsFor(project, ctx.config)) {
+      const file = join(ctx.root, path);
+      if (files.some((f) => f.path === path) || !existsSync(file)) continue;
+      if (!isManagedFile(file)) {
+        steps.push({ ok: false, line: `left custom ${path} in place — it belongs to the old strategy` });
         continue;
       }
-      if (!dryRun) unlinkSync(abs);
-      steps.push({ ok: true, line: `${file.path} removed (belonged to the "${from}" strategy)` });
+      if (!dryRun) unlinkSync(file);
+      steps.push({ ok: true, line: `${path} removed (belonged to the "${from}" strategy)` });
     }
   }
 
-  // 4. old branch — reported, never deleted.
-  if (oldExists) {
+  steps.push({ ok: true, line: `"${oldDevelopment.branch}" left in place. Delete it yourself once "${newDevelopment.branch}" is confirmed to contain everything.` });
+  if (next.candidatePrefix === `${oldDevelopment.branch}/`) {
     steps.push({
-      ok: true,
-      line: `"${oldDevelopment}" left in place. Delete it yourself once "${newDevelopment}" is confirmed to contain everything.`,
+      ok: false,
+      line: `"${oldDevelopment.branch}" must be deleted before the first release, locally and on origin: Git cannot create "${next.candidatePrefix}X.Y.Z" while it exists.`,
     });
-    // refs/heads/release and refs/heads/release/1.4.0 cannot coexist.
-    const releaseRef = newConfig.branches.releasePrefix.replace(/\/$/, '');
-    if (to === 'large' && oldDevelopment === releaseRef) {
-      steps.push({
-        ok: false,
-        line: `"${oldDevelopment}" must be deleted before the first release: Git cannot create "${newConfig.branches.releasePrefix}X.Y.Z" while a branch named "${releaseRef}" exists (git branch -d ${releaseRef}, and delete it on origin too).`,
-      });
-    }
   }
 
-  const header = dryRun
-    ? `migrate_strategy(to: "${to}", dry_run: true) — plan only`
-    : `migrate_strategy(to: "${to}")`;
-  const footer = dryRun
-    ? `No changes were made. Re-run with dry_run: false${to === 'small' ? ', confirm: true' : ''} to apply.`
-    : [
-        'Migration applied.',
-        `Feature branches now target "${newDevelopment}".`,
-        to === 'large'
-          ? 'Releases now cut a release/X.Y.Z candidate branch via prepare_release.'
-          : 'Releases now ship straight from the "release" branch.',
-      ].join('\n');
-
-  return [header, '', ...steps.map((s) => `${s.ok ? '✓' : '⚠'} ${s.line}`), '', footer].join('\n');
-}
-
-async function largeToSmallBlockers(ctx: ProjectContext): Promise<string[]> {
-  const blockers: string[] = [];
-  const active = (await activeReleaseBranches(ctx, ctx.config.branches.releasePrefix)).filter(
-    (b) => b !== ctx.strategy.developmentBranch,
+  return done(
+    dryRun ? `migrate_strategy(to: "${to}", dry_run: true) — plan only` : `migrate_strategy(to: "${to}")`,
+    '',
+    ...formatSteps(steps),
+    '',
+    ...(dryRun
+      ? [`No changes were made. Re-run with dry_run: false${givesUpCandidates ? ', confirm: true' : ''} to apply.`]
+      : ['Migration applied to the working tree. Commit these files and push the new branch.', `Feature branches now target "${newDevelopment.branch}".`]),
   );
-  if (active.length) blockers.push(`release candidate branch(es) still in flight: ${active.join(', ')}`);
-
-  const hotfixes = await ctx.git.listLocalBranchesWithPrefix(ctx.config.branches.hotfixPrefix);
-  if (hotfixes.length) blockers.push(`hotfix branch(es) still open: ${hotfixes.join(', ')}`);
-
-  const tree = await ctx.git.workingTreeStatus();
-  if (!tree.clean) blockers.push('working tree is dirty');
-  return blockers;
 }

@@ -1,19 +1,21 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { buildContext, type ProjectContext } from '../src/core/context.js';
-import { defaultConfig, saveConfig, type StrategyName } from '../src/core/config.js';
+import { defaultConfig, saveConfig } from '../src/core/config.js';
+import { STATE_FILENAME } from '../src/core/state.js';
+import type { StrategyName } from '../src/strategies/index.js';
 
 // Tests must never reach GitHub: every tool degrades to local-only Git when
 // there is no token, which is also the path an offline developer takes.
-// `ctxFor` passes `githubToken: null` so a signed-in `gh` on the developer's
+// `ctxFor` passes `github: null` so a signed-in `gh` on the developer's
 // machine is not picked up either.
 delete process.env.GITHUB_TOKEN;
 delete process.env.GH_TOKEN;
 
 export function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
+  return execFileSync('git', args, { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
 export interface TestRepoOptions {
@@ -25,7 +27,7 @@ export interface TestRepoOptions {
 
 /** A repository with a single commit on `main`, isolated in a temp directory. */
 export function createTestRepo(opts: TestRepoOptions = {}): string {
-  const dir = mkdtempSync(join(tmpdir(), 'released-app-mcp-'));
+  const dir = mkdtempSync(join(tmpdir(), 'ios-release-mcp-'));
   git(dir, 'init', '-b', 'main');
   git(dir, 'config', 'user.email', 'test@example.com');
   git(dir, 'config', 'user.name', 'Test User');
@@ -52,8 +54,13 @@ export function createTestRepo(opts: TestRepoOptions = {}): string {
   return dir;
 }
 
+/** What the server remembers about work in progress. */
+export function readState(dir: string): any {
+  return JSON.parse(readFileSync(join(dir, '.git', STATE_FILENAME), 'utf-8'));
+}
+
 export async function ctxFor(dir: string): Promise<ProjectContext> {
-  return buildContext(dir, { githubToken: null });
+  return buildContext(dir, { github: null });
 }
 
 /** Commits `content` to `file` on `branch`, returning to the previous branch afterwards. */
@@ -104,7 +111,7 @@ export function isMergedInto(dir: string, commitish: string, branch: string): bo
 
 export function fileOnBranch(dir: string, branch: string, file: string): string | null {
   try {
-    return execFileSync('git', ['show', `${branch}:${file}`], { cwd: dir, encoding: 'utf-8' });
+    return execFileSync('git', ['show', `${branch}:${file}`], { cwd: dir, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch {
     return null;
   }

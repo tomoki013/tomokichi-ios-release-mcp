@@ -4,15 +4,63 @@
 `## Unreleased` に 1 行以上追加すること（`pnpm run check:changelog` と CI が検証する）。
 リリース時は `Unreleased` を `## X.Y.Z - YYYY-MM-DD` に改名し、
 `package.json` / `packages/tomokichi-ios-release-mcp/package.json` / `.claude-plugin/plugin.json` /
-`src/index.ts` の version を揃えて上げる。
+`src/version.ts` の version を揃えて上げる。
 
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)。
 見出しは `Added` / `Changed` / `Fixed` / `Removed` / `Docs` を使う。
 
 ## Unreleased
 
+設計からの作り直し。**origin を正本とし、push が通ってから手元に反映する**。ツール名と `.app-dev-mcp.json` は互換。
+
+### Added
+- `finish_release` / `finish_hotfix` に `app_store_live` を追加。`true` を渡さない限り `vX.Y.Z` tag を作らない
+  （tag = 「App Store で公開済み」を保証するため）。
+- `prepare_release` / `create_release_pr` / `finish_release` / `finish_hotfix` が、出荷するコミットの
+  `MARKETING_VERSION`（Xcode / XcodeGen / Tuist / xcconfig）と対象バージョンの一致を検証する。
+- `start_hotfix` は、`main` に未公開のリリースが入っている場合に「一緒に出荷される」と警告する。
+- `finish_hotfix` は `name` を省略できる（version 指定時、または未完了の hotfix が 1 つのとき）。
+- `doctor` に `branch_out_of_sync` / `tag_off_production` / `hotfix_untagged` / `branch_protection_weak` などを追加。
+- MCP の tool annotations（read-only / destructive）と server instructions。
+- `.app-dev-mcp.json` が無い branch にいるときは production branch の設定を読む。サブディレクトリからも動く。
+- `pnpm run check:version`（version 表記の一致を検証）。
+
 ### Changed
+- **`finish_release` は PR を迂回しない。** GitHub 上のリポジトリでは、PR が merge されるまで停止する。
+  自動 merge するのは origin が GitHub でないとき、または `github.requirePullRequestToProduction: false` のときだけ。
+- 書き込み系ツールは最初に `git fetch` し、失敗したら何もしない。
+- merge は checkout せずに行う。作業中の branch は切り替わらず、`sync_release` / `finish_release` は未コミットの変更があっても動く。
+- `finish_release` / `finish_hotfix` は途中で失敗しても、同じ呼び出しを再実行すれば続きから完了する。
+- 拒否・失敗は MCP の `isError` で返す。以前は成功と同じ形の text だった。
+- `dry_run` は固定の説明文ではなく、実際の状態を検証した結果を返す。
+- `create_release_pr` も Candidate の検証（version / What's New / 資格情報）を通す。
+- 設定ファイルが壊れているときは、`small` と仮定せずに書き込み系をすべて拒否する。
+- `migrate_strategy` は障害があれば何も変更しない。以前は conflict があっても設定を書き換えていた。
+- 作業記録を `.git/tomokichi-ios-release.json` に移動（作業ツリーを汚さない）。旧 `.app-dev-mcp.state.json` も読む。
+- workflow template v3: `permissions: contents: read`、PR の CI の重複実行を中断、空白を含む project / scheme 名に対応。
+- `get_app_status` が `xcodebuild` を起動しなくなり、速くなった。
 - MCP / Repository の名称を `tomokichi-ios-release-mcp` に統一し、旧 `released-app-dev-mcp` / `small-app-dev-mcp` の managed marker は互換のため認識し続ける。
+
+### Fixed
+- **PR を GitHub で merge した後の `finish_release` が、origin の `main` に存在しないコミットへ公開 tag を push していた。**
+  手元の `main` が古いまま再 merge し、push の失敗を無視して tag を打っていた。
+- **Small で PR の merge 後に `release` へ積んだ次期バージョンの作業が、`finish_release` で `main` に入っていた。**
+- tag を `main` の先頭に打っていた。リリース後に別の変更が入っても、出荷したコミットに打つようにした。
+- `finish_hotfix` が、コミットの無い hotfix に公開 tag を打っていた。
+- `finish_hotfix` が hotfix branch を push せずに PR を作ろうとし、さらに PR が無いと走らない CI の成功を要求していた。
+- squash merge した PR や、merge 時に GitHub が削除した branch を「未 merge」と判定していた。
+- 公開済みの `release/X.Y.Z` / `hotfix/*` を残しておくと、進行中と案内され続け、sync の対象にもなっていた。
+- `setup_repository` が既存の branch protection を上書きしていた。origin にある development branch を `main` から作り直していた。
+- hotfix の sync 後、前回リリースの What's New が「更新済み」と判定されていた。見出しだけの CHANGELOG 節も通っていた。
+- CI を branch 名で照会していたため、未 push のコミットを別のコミットの結果で合格にしていた。commit status 型の CI にも対応。
+- GitHub への CI 照会の失敗が警告止まりで、合格扱いになっていた。
+- `doctor` が、PR で入ったコミットを `main` への直接コミットと誤検知していた。
+- サブディレクトリの `AuthKey_*.p8` を見逃し、`.env.example` や資格情報の削除を誤検知していた。
+- 名前に `.` を含む GitHub リポジトリを認識できなかった。
+
+### Removed
+- 効果の無かった設定 `release.mergeStrategy` / `hotfix.source` / `github.blockForcePushProduction`（残っていても無視する）。
+- 依存パッケージ `simple-git`。
 
 ## 0.4.0 - 2026-09-22
 

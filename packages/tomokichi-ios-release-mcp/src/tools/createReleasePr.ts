@@ -1,110 +1,89 @@
-import { createPullRequest, findOpenPullRequest } from '@app-dev/git-core';
-import { changedReleaseNotes, type ReleaseNotesFile } from '../core/checks.js';
-import { GITHUB_TOKEN_HINT, requireManaged, resolveGitHubClient, type ProjectContext } from '../core/context.js';
+import type { CommitSummary } from '@app-dev/git-core';
+import { requireReady, type ProjectContext } from '../core/context.js';
+import { writtenNotes, type ReleaseNote } from '../core/notes.js';
+import { candidateReadiness } from '../core/readiness.js';
+import { blocked, checksPass, done, formatChecks, type ToolResult } from '../core/result.js';
 
 export interface CreateReleasePrOptions {
   version: string;
   dryRun?: boolean;
 }
 
-const CATEGORY_RULES: Array<{ label: string; test: RegExp }> = [
-  { label: 'Features', test: /^feat(\(.+\))?[:!]/i },
-  { label: 'Fixes', test: /^fix(\(.+\))?[:!]/i },
-  { label: 'Maintenance', test: /^(chore|refactor|build|ci)(\(.+\))?[:!]/i },
-  { label: 'Documentation', test: /^docs(\(.+\))?[:!]/i },
-];
+/** The title is how finish_release later recognises which merged PR shipped a version. */
+export const releasePrTitle = (version: string): string => `Release ${version}`;
 
-/** Opens the release candidate -> production PR. Never merges it: that stays a human decision. */
-export async function createReleasePr(ctx: ProjectContext, opts: CreateReleasePrOptions): Promise<string> {
-  const unmanaged = requireManaged(ctx);
-  if (unmanaged) return unmanaged;
+/** Opens the candidate -> production PR. Never merges it: that stays a human decision. */
+export async function createReleasePr(ctx: ProjectContext, { version, dryRun = false }: CreateReleasePrOptions): Promise<ToolResult> {
+  const notReady = await requireReady(ctx);
+  if (notReady) return notReady;
 
-  const strategy = ctx.strategy;
-  const plan = strategy.releaseBranchPlan(opts.version);
+  const { git, strategy } = ctx;
+  const plan = strategy.candidateFor(version);
   const production = strategy.productionBranch;
-  const title = `Release ${opts.version}`;
-
-  if (!(await ctx.git.localBranchExists(plan.branch))) {
-    return `Release candidate branch "${plan.branch}" does not exist. Run prepare_release(version: "${opts.version}") first.`;
+  const title = releasePrTitle(version);
+  const readiness = await candidateReadiness(ctx, version, plan);
+  const { candidate, commit, checks } = readiness;
+  if (candidate.state === 'missing') {
+    return blocked(`Release candidate branch "${plan.branch}" does not exist. Run prepare_release(version: "${version}") first.`);
+  }
+  if (!checksPass(checks) || !commit || !readiness.production.tip) {
+    return blocked(formatChecks(`Release ${version} is not ready for a pull request`, checks));
   }
 
-  const commits = await ctx.git.logRange(`${production}..${plan.branch}`);
-  const notes = (await changedReleaseNotes(ctx, plan.branch))?.files ?? [];
-  const body = buildReleaseBody(opts.version, strategy.name, plan.branch, commits, notes);
+  const base = readiness.production.tip;
+  const body = releaseBody(
+    version,
+    plan.branch,
+    await git.log(`${base}..${commit}`, ['--no-merges']),
+    (await writtenNotes(ctx, { commit, branch: plan.branch, fallbackBase: base })).notes,
+  );
+  if (dryRun) {
+    return done(`Would open PR: "${title}" (${plan.branch} -> ${production})`, '', 'Body preview:', body, '', 'No changes were made.');
+  }
+  if (!ctx.github) return blocked(`Cannot create a pull request: ${ctx.githubUnavailable}.`);
 
-  if (opts.dryRun) {
-    return [
-      `create_release_pr(version: "${opts.version}", dry_run: true)  [strategy: ${strategy.name}]`,
+  if (commit !== candidate.remote) await git.pushCommit(commit, plan.branch);
+  const existing = await ctx.github.findOpenPullRequest(plan.branch, production);
+  // On a permanent branch only the title says which version a PR ships; release/X.Y.Z says it by itself.
+  if (existing && !plan.temporary && existing.title.trim() !== title) {
+    return blocked(
+      `A pull request from "${plan.branch}" to "${production}" is already open under another title: #${existing.number} "${existing.title}" ${existing.url}`,
       '',
-      `Would open PR: "${title}" (${plan.branch} -> ${production})`,
-      '',
-      'Body preview:',
-      body,
-      '',
-      'No changes were made.',
-    ].join('\n');
+      `Rename it to "${title}" if it is this release — finish_release finds the release by that title — or close it.`,
+    );
   }
-
-  if (!ctx.githubToken) {
-    return `No GitHub credentials — cannot create a pull request. ${GITHUB_TOKEN_HINT}.`;
-  }
-
-  const github = await resolveGitHubClient(ctx);
-  const existing = await findOpenPullRequest(github, plan.branch, production);
-  if (existing) {
-    return `Release PR already open: #${existing.number} ${existing.url}`;
-  }
-
-  const pr = await createPullRequest(github, { head: plan.branch, base: production, title, body });
-  return [
-    `Created release PR #${pr.number}: ${pr.url}`,
+  const pr = existing ?? (await ctx.github.createPullRequest({ head: plan.branch, base: production, title, body }));
+  return done(
+    existing ? `Release PR already open: #${pr.number} ${pr.url}` : `Created release PR #${pr.number}: ${pr.url}`,
     '',
-    'This PR is not merged automatically. Merge it once the release is approved,',
-    `then run finish_release(version: "${opts.version}") after the version is live on the App Store.`,
-  ].join('\n');
+    'It is not merged automatically. Merge it once the release is approved,',
+    `then run finish_release(version: "${version}", app_store_live: true) after the version is live on the App Store.`,
+  );
 }
 
-function buildReleaseBody(
-  version: string,
-  strategy: string,
-  branch: string,
-  commits: Array<{ message: string }>,
-  notes: ReleaseNotesFile[],
-): string {
+const CATEGORIES: Array<{ label: string; prefix: RegExp }> = [
+  { label: 'Features', prefix: /^feat(\([^)]*\))?!?:\s*/i },
+  { label: 'Fixes', prefix: /^fix(\([^)]*\))?!?:\s*/i },
+  { label: 'Documentation', prefix: /^docs(\([^)]*\))?!?:\s*/i },
+  { label: 'Maintenance', prefix: /^(chore|refactor|build|ci|test|perf|style)(\([^)]*\))?!?:\s*/i },
+  { label: 'Other', prefix: /^/ },
+];
+
+function releaseBody(version: string, branch: string, commits: CommitSummary[], notes: ReleaseNote[]): string {
+  const sections = [`Release ${version}, prepared from \`${branch}\`.`];
+  // The App Store text ships with this PR; reviewing it here is the last chance before every user sees it.
+  if (notes.length) {
+    sections.push("### What's New (App Store)", ...notes.map((n) => `**${n.locale}** (\`${n.path}\`)\n\n${n.content}`));
+  }
   const groups = new Map<string, string[]>();
-  const other: string[] = [];
-
-  for (const commit of commits) {
-    const firstLine = commit.message.split('\n')[0];
-    const rule = CATEGORY_RULES.find((r) => r.test.test(firstLine));
-    if (rule) {
-      const cleaned = firstLine.replace(rule.test, '').trim();
-      const list = groups.get(rule.label) ?? [];
-      list.push(cleaned || firstLine);
-      groups.set(rule.label, list);
-    } else {
-      other.push(firstLine);
-    }
+  for (const { subject } of commits) {
+    const { label, prefix } = CATEGORIES.find((c) => c.prefix.test(subject))!;
+    groups.set(label, [...(groups.get(label) ?? []), `- ${subject.replace(prefix, '') || subject}`]);
   }
-
-  const sections: string[] = [`Release ${version} — prepared from \`${branch}\` (${strategy} strategy).`, ''];
-  for (const rule of CATEGORY_RULES) {
-    const items = groups.get(rule.label);
-    if (items?.length) sections.push(`### ${rule.label}\n${items.map((i) => `- ${i}`).join('\n')}`);
+  for (const { label } of CATEGORIES) {
+    const items = groups.get(label);
+    if (items) sections.push(`### ${label}\n${items.join('\n')}`);
   }
-  if (other.length) sections.push(`### Other\n${other.map((i) => `- ${i}`).join('\n')}`);
-  if (groups.size === 0 && other.length === 0) sections.push('_No commits found between the two branches._');
-
-  // The App Store text ships with this PR — reviewing it here is the last
-  // chance before it goes live for every user.
-  if (notes.length > 0) {
-    sections.push('', "### What's New (App Store)");
-    for (const note of notes) {
-      const locale = note.path.split('/')[1];
-      sections.push(`**${locale}** (\`${note.path}\`)`, '', note.content, '');
-    }
-  }
-
-  sections.push('', `After the App Store release is live, run \`finish_release(version: "${version}")\`.`);
-  return sections.join('\n');
+  sections.push(`After the version is live on the App Store, run \`finish_release(version: "${version}", app_store_live: true)\`.`);
+  return sections.join('\n\n');
 }

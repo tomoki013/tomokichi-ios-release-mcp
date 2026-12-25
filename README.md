@@ -162,6 +162,9 @@ main
 - Production Tag の上書きは禁止。`finish_release` / `finish_hotfix` は既存 tag を絶対に動かさない。
 - direct push 禁止: Small = `main` / `release`、Large = `main` / `develop` / `release/*`。
 - Release / Hotfix に関わる branch 作成・merge・tag 生成は MCP から実行する。
+- **origin が正本。** 書き込み系ツールは最初に fetch し、できなければ何もしない。push が通ってからローカルに反映する。
+- 作業ツリーには触らない。checkout を伴うのは `start_hotfix`（と、checkout 中の branch を削除する場合）だけ。
+- 途中で失敗したら、原因を直して同じツールをもう一度呼ぶ。済んだ手順は飛ばして続きから完了する。
 - conflict は自動解決しない。**何も merge せずに停止して報告する。**
   唯一の例外は `.appstore/<locale>/whats_new.txt` のみの conflict で、同期先の文面を残す（後述）。
 - `force push` / `reset --hard` / `tag overwrite` / `history rewrite` は自動実行しない。
@@ -189,17 +192,17 @@ Strategy は毎回推測せず、リポジトリに commit される設定ファ
     "releasePrefix": "release/",
     "featurePrefix": "feature/"
   },
-  "release": { "mergeStrategy": "merge", "requireCleanWorktree": true, "requireCi": true, "requireReleaseNotes": true },
-  "hotfix": { "source": "main" },
-  "github": { "requirePullRequestToProduction": true, "blockForcePushProduction": true }
+  "release": { "requireCleanWorktree": true, "requireCi": true, "requireReleaseNotes": true },
+  "github": { "requirePullRequestToProduction": true }
 }
 ```
 
 - Strategy を暗黙的に変更してはならない。変更は `migrate_strategy` のみ。
 - 旧 `.appdev.yml`（small-app-dev-mcp v0.1）も読み込める。`setup_repository` 実行時に
   `.app-dev-mcp.json` へ移行する（旧ファイルは削除せず残す）。
-- `.app-dev-mcp.state.json` は Release Candidate の作業記録（ローカルキャッシュ）で、
-  `setup_repository` が `.gitignore` に追加する。**公開の正本は annotated tag。**
+- 設定が壊れているときは推測で続行せず、書き込み系ツールはすべて停止する。
+- `requirePullRequestToProduction: true` かつ GitHub 上のリポジトリでは、`main` への変更は PR の merge だけで行う。
+- 作業中の記録は `.git/tomokichi-ios-release.json`（この端末だけのメモ。消えても困らない）。**公開の正本は annotated tag。**
 
 ---
 
@@ -209,16 +212,32 @@ Strategy は毎回推測せず、リポジトリに commit される設定ファ
 | --- | --- |
 | `get_app_status` | **最初に呼ぶ。** managed/unmanaged・strategy・branch・production tag・active release/hotfix・divergence・CI・blocking issues・next action |
 | `setup_repository` | 公開済みアプリを MCP 管理下へ登録。config 生成 / branch 検証 / workflow 生成 / branch protection。冪等。テンプレートと差分のある managed workflow は `overwrite_workflows: true` を付けない限り上書きしない |
-| `prepare_release` | Release Candidate の準備と検証。Small = `release`、Large = `develop` → `release/X.Y.Z`。`dry_run` は未コミットファイル一覧も出す |
+| `prepare_release` | Release Candidate の検証と記録。Small = `release`、Large = `develop` → `release/X.Y.Z` を作成して push |
 | `create_release_pr` | Release Candidate → `main` の PR 作成（**merge はしない**） |
-| `finish_release` | **App Store 公開確定後**に Git を確定。production merge / tag / push / sync / 一時 branch cleanup |
-| `start_hotfix` | `main` から hotfix branch 作成（development branch からは作らない） |
-| `finish_hotfix` | hotfix の PR 作成 →（merge 後）tag 作成と sync（Small: `release` / Large: `develop` + active `release/*`） |
+| `finish_release` | PR の merge と **App Store 公開の後**に Git を確定。出荷したコミットに tag / push / sync / 一時 branch cleanup |
+| `start_hotfix` | origin の `main` から hotfix branch を作成（development branch からは作らない） |
+| `finish_hotfix` | 1 回目: push と PR 作成。merge・公開後の 2 回目: tag 作成と sync（Small: `release` / Large: `develop` + 進行中の `release/*`） |
 | `sync_release` | production を development ライン（+ 進行中 Candidate）へ merge。`feature/*` は対象外なので、fix を取り込めていない feature branch を名指しで案内する |
 | `migrate_strategy` | Strategy 移行（`small → large` が主対象）。既定で dry-run |
 | `doctor` | Policy 違反の診断のみ。**勝手に修正しない**。workflow の版ずれ / 手編集、PR trigger の漏れ、Candidate 上の prepare 以降のコミットも報告する |
 
-すべての Tool は `dry_run` を持つ（`migrate_strategy` は既定 `true`）。
+読み取り専用の `get_app_status` / `doctor` 以外は `dry_run` を持つ（`migrate_strategy` は既定 `true`）。`dry_run` は実際の状態を検証した結果を返す。
+拒否・失敗は MCP の `isError` で返る。
+
+`finish_release` / `finish_hotfix` は `app_store_live: true` を渡したときだけ tag を作る。
+公開済みだと確認できてから渡すこと。
+
+### Candidate の検証項目
+
+`prepare_release` は次をすべて確認する（`create_release_pr` も、作業ツリーと CI を除く同じ検証を通す）。
+
+- 作業ツリーが clean で、対象 branch が origin と食い違っていない
+- version が semver で、公開版より新しく、tag が未使用
+- 出荷するコミットの `MARKETING_VERSION` が対象 version と一致（`1.4` と `1.4.0` は同じ扱い。検出できなければ警告）
+- `main` の内容をすべて含む（hotfix の取りこぼしが無い）
+- 資格情報らしきファイルを含まない
+- What's New が書かれている
+- そのコミットの CI が成功している（GitHub を使えないときは警告、照会に失敗したときは停止）
 
 ### アップデート情報（What's New）は必須
 
@@ -226,8 +245,8 @@ App Store に出る「このバージョンの最新情報」を後回しにさ�
 `finish_release` / `finish_hotfix` は次のどちらかを満たすまで `✗` で止まる:
 
 1. `.appstore/<locale>/whats_new.txt`（[tomokichi-app-store-connect-mcp](https://github.com/tomoki013/tomokichi-app-store-connect-mcp) の SSOT）が
-   **前回リリース（最新 `vX.Y.Z` tag）以降に変更され、空でない**
-2. `CHANGELOG.md` に `## X.Y.Z` 節がある（Markdown で管理する repo 向け）
+   **前回リリース（最新 `vX.Y.Z` tag）以降に変更され、空でなく、過去に出荷した文面とも異なる**
+2. `CHANGELOG.md` に `## X.Y.Z` 節があり、中身が書かれている（Markdown で管理する repo 向け）
 
 判定はこれから出荷する branch（`release` / `release/X.Y.Z` / `hotfix/*`）の内容で行う。
 `doctor` は Candidate の未記載を `release_notes_missing` で事前に警告し、
@@ -249,7 +268,7 @@ create_release_pr(version: "1.4.0")    # PR 作成（merge は人間が行う）
     ↓
 （App Store Connect MCP で submit / review / 公開）
     ↓
-finish_release(version: "1.4.0")       # main merge 確認 → v1.4.0 tag → sync → cleanup
+finish_release(version: "1.4.0", app_store_live: true)   # 出荷したコミットに v1.4.0 tag → sync
 ```
 
 ### 典型的な Hotfix フロー
@@ -259,17 +278,17 @@ get_app_status
     ↓
 start_hotfix(name: "startup crash", version: "1.4.1")
     ↓
-（修正を commit）
+（修正・version 更新・What's New を commit）
     ↓
-finish_hotfix(name: "startup crash", version: "1.4.1")   # PR 作成
+finish_hotfix(version: "1.4.1")                          # push + PR 作成
     ↓
 （PR merge + App Store 公開）
     ↓
-finish_hotfix(name: "startup crash", version: "1.4.1")   # tag + sync
+finish_hotfix(version: "1.4.1", app_store_live: true)    # tag + sync
 ```
 
-`finish_hotfix` は 2 段階。まだ `main` に入っていなければ PR を用意して停止し、
-`main` に入っていれば tag を作って sync まで行う。
+version 番号のように両方の branch で変わるファイルは、sync で conflict する。その場合は案内どおり
+手動で merge し、もう一度 `finish_hotfix` を呼べば残りが完了する。
 
 ### Strategy Migration
 
@@ -319,7 +338,7 @@ spec の `name:` からプロジェクト名と scheme を推定する（`.app-d
 
 ```yaml
 # managed-by: tomokichi-ios-release-mcp (see .app-dev-mcp.json)
-# template-version: 2
+# template-version: 3
 ```
 
 - マーカーの無い自作ファイルは上書きしない（旧 `small-app-dev-mcp` マーカーも認識する）。
@@ -341,7 +360,7 @@ Release Candidate と公開版は次の情報で追跡できる。
 Version / Build / Commit SHA / Strategy / Source Branch / Release Candidate timestamp
 ```
 
-- 作業中の記録: `.app-dev-mcp.state.json`（gitignore 済み）
+- 作業中の記録: `.git/tomokichi-ios-release.json`
 - 公開の正本: annotated tag `vX.Y.Z` のメッセージに Build / Strategy / Source / Commit を記録
 - GitHub Actions 側は各 workflow の job summary に commit / branch / run URL を出力
 
@@ -413,16 +432,21 @@ GitHub 認証が一切無い場合、CI 状態確認 / PR 作成 / branch protec
 packages/
 ├── git-core/                 # Git / GitHub / PR / Actions / project-detection / validation
 └── tomokichi-ios-release-mcp/
-    ├── src/core/             # config / context / checks / merge / release / state / status / files
-    ├── src/strategies/       # types / base / small / large / registry
+    ├── src/server.ts         # Tool の登録（index.ts は起動だけ）
+    ├── src/tools/            # MCP Tool 実装（1 Tool = 1 ファイル）
+    ├── src/core/readiness.ts # Candidate の検証
+    ├── src/core/publish.ts   # merge → push → ローカル反映。merge はすべてここを通る
+    ├── src/core/ship.ts      # 出荷したコミットの特定、tag、sync、後始末
+    ├── src/core/             # ほか config / context / branches / checks / notes / state / files
+    ├── src/strategies/       # small / large の定義と registry
     ├── src/workflows/        # common templates + small / large
-    ├── src/tools/            # MCP Tool 実装
-    └── tests/                # small / large / safety / migrate
+    └── tests/                # hosted-* は origin と GitHub の PR を含む通しテスト
 ```
 
 Strategy 側に `git checkout` / `git merge` / GitHub API などの low-level 実装を重複させない。
 Strategy が決めるのは「どの branch か」だけで、実際の Git 操作は Core が行う。
-第 3 の Strategy を追加するときは `src/strategies/index.ts` の registry に 1 行足す。
+第 3 の Strategy を追加するときは定義を 1 ファイル書き、`src/strategies/index.ts` の registry と
+`src/workflows/index.ts` に 1 行ずつ足す。
 
 ---
 
@@ -468,7 +492,12 @@ MCP を無視した branch strategy 変更
 | `get_app_status` が古い `release/xxx` を Candidate 扱いしない | 仕様。`release/X.Y.Z`（semver）だけが Candidate |
 | `production tag "vX.Y.Z" is not taken` で止まる | 公開済み tag は上書きしない。バージョンを上げる |
 | `App Store "What's New" written for this version` で止まる | 出荷する branch 上で `.appstore/<locale>/whats_new.txt` を書いて commit する（前回 tag 以降の変更が必要）。または `CHANGELOG.md` に `## X.Y.Z` |
+| `Xcode project is at version X.Y.Z` で止まる | 出荷する branch の `MARKETING_VERSION` を対象 version に上げて commit する |
+| `Could not fetch origin` で止まる | ネットワークか Git の認証。origin の状態が分からないまま書き込みはしない |
+| `has N commit(s) that are not on origin` / `have diverged` で止まる | ローカルの branch が origin と食い違っている。PR で入れるか、手動で揃える |
+| `Release X.Y.Z is not on "main" yet` | PR が未 merge。merge 済みなら、その後 `release/X.Y.Z` に積んだコミットが残っている |
+| `NOT fully closed out` | 表示された ✗ を直して同じツールを再実行する |
 | Large で `release/X.Y.Z` を作れない | `release` branch が残っている。`develop` に取り込んだ後に削除する |
-| CONFLICT で停止した | 自動解決しない仕様。`git checkout <target> && git merge <source>` で手動解決 |
-| CI が `no checks found` | commit を push していない、または GitHub 認証が無い（`GITHUB_TOKEN` か `gh auth login`） |
+| CONFLICT で停止した | 自動解決しない仕様。出力の手順で merge 用の branch を作り、PR（merge commit）で入れて再実行 |
+| CI が `no CI result` | そのコミットで CI が走っていない。push 済みか、workflow の対象 branch かを確認 |
 | 何が壊れているか分からない | `doctor` |
