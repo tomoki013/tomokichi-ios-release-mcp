@@ -167,3 +167,18 @@ test('workflows: every shell line stays inside its `run: |` block', async () => 
     }
   }
 });
+
+for (const [form, spec] of [
+  ['schemes', 'name: Remeet\nschemes:\n  Widget:\n    build: {}\n  ReMeet:\n    build: {}\n'],
+  ['target scheme', 'name: Remeet\ntargets:\n  Widget:\n    type: app-extension\n  ReMeet:\n    type: application\n    scheme:\n      testTargets: []\n'],
+] as const) {
+  test(`workflows: the scheme comes from the XcodeGen spec, not the project name (${form})`, async () => {
+    const dir = createTestRepo({ strategy: 'small' });
+    writeFileSync(join(dir, 'project.yml'), spec);
+    commitAll(dir, 'chore: xcodegen spec');
+
+    await setupRepository(await ctxFor(dir), { configureBranchProtection: false });
+
+    assert.match(readCi(dir), /-scheme ReMeet \\/);
+  });
+}

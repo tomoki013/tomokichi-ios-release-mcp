@@ -13,7 +13,13 @@ importers:
       '@octokit/rest':
         specifier: ^21.1.1
         version: 21.1.1
+      js-yaml:
+        specifier: ^4.3.1
+        version: 4.3.1
     devDependencies:
+      '@types/js-yaml':
+        specifier: ^4.0.9
+        version: 4.0.9
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.1

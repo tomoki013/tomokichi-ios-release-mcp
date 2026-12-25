@@ -59,6 +59,7 @@
 - `doctor` が、PR で入ったコミットを `main` への直接コミットと誤検知していた。
 - サブディレクトリの `AuthKey_*.p8` を見逃し、`.env.example` や資格情報の削除を誤検知していた。
 - 名前に `.` を含む GitHub リポジトリを認識できなかった。
+- XcodeGen の `project.yml` にある scheme（`schemes:` とターゲットの `scheme:`）を読まず、プロジェクト名を scheme とみなしていた（大文字小文字だけ違う場合も workflow が壊れる）。
 
 ### Removed
 - 効果の無かった設定 `release.mergeStrategy` / `hotfix.source` / `github.blockForcePushProduction`（残っていても無視する）。

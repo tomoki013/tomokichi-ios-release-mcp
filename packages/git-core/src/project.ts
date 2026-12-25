@@ -1,3 +1,4 @@
+import yaml from 'js-yaml';
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -34,7 +35,7 @@ export async function detectProject(cwd: string, opts: DetectProjectOptions = {}
   if (!projectPath || !/\.(xcworkspace|xcodeproj)$/.test(projectPath)) return null;
 
   const stem = basename(projectPath).replace(/\.\w+$/, '');
-  let scheme = opts.scheme ?? pickScheme(sharedSchemes(cwd, projectPath), stem);
+  let scheme = opts.scheme ?? pickScheme(sharedSchemes(cwd, projectPath), stem) ?? pickScheme(xcodegenSchemes(cwd), stem);
   if (!scheme && generated) scheme = stem; // generators name the scheme after the project
   if (!scheme && opts.allowXcodebuild) scheme = pickScheme(await listSchemes(cwd, projectPath), stem);
 
@@ -107,6 +108,25 @@ function sharedSchemes(cwd: string, projectPath: string): string[] {
     if (schemes.length > 0) return schemes;
   }
   return [];
+}
+
+/**
+ * Schemes an XcodeGen spec generates: the top-level `schemes:`, and targets with their own `scheme:` (named after
+ * the target). Neither has to match the project name, not even in case.
+ */
+function xcodegenSchemes(cwd: string): string[] {
+  const path = join(cwd, 'project.yml');
+  if (!existsSync(path)) return [];
+  try {
+    const spec = yaml.load(readFileSync(path, 'utf-8')) as {
+      schemes?: Record<string, unknown>;
+      targets?: Record<string, { scheme?: unknown } | null>;
+    } | null;
+    const targets = Object.entries(spec?.targets ?? {}).filter(([, target]) => target?.scheme !== undefined);
+    return [...Object.keys(spec?.schemes ?? {}), ...targets.map(([name]) => name)];
+  } catch {
+    return []; // unreadable spec: fall back to the project name
+  }
 }
 
 function pickScheme(schemes: string[], stem: string): string | null {
