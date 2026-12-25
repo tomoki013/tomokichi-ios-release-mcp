@@ -2,12 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { finishHotfix } from '../src/tools/finishHotfix.js';
-import { finishRelease } from '../src/tools/finishRelease.js';
-import { prepareRelease } from '../src/tools/prepareRelease.js';
-import { setupRepository } from '../src/tools/setupRepository.js';
-import { startHotfix } from '../src/tools/startHotfix.js';
-import { syncRelease } from '../src/tools/syncRelease.js';
+import { finishHotfix, finishRelease, prepareRelease, setupRepository, startHotfix, syncRelease } from './tools.js';
 import {
   branchExists,
   commitAll,
@@ -19,6 +14,7 @@ import {
   fileOnBranch,
   git,
   isMergedInto,
+  readState,
   tags,
 } from './helpers.js';
 
@@ -71,12 +67,12 @@ test('small: feature -> release -> prepare_release -> finish_release tags and sy
   assert.match(prepared, /Ready\./);
   assert.match(prepared, /Release candidate recorded/);
 
-  const state = JSON.parse(readFileSync(join(dir, '.app-dev-mcp.state.json'), 'utf-8'));
+  const state = readState(dir);
   assert.equal(state.candidates[0].version, '1.1.0');
   assert.equal(state.candidates[0].releaseBranch, 'release');
 
   const releasedCommit = git(dir, 'rev-parse', 'release');
-  const finished = await finishRelease(await ctxFor(dir), { version: '1.1.0' });
+  const finished = await finishRelease(await ctxFor(dir), { version: '1.1.0', appStoreLive: true });
   assert.match(finished, /tagged "v1\.1\.0"/);
 
   assert.deepEqual(tags(dir), ['v1.1.0']);
@@ -85,9 +81,8 @@ test('small: feature -> release -> prepare_release -> finish_release tags and sy
   assert.ok(isMergedInto(dir, 'main', 'release'), 'main must be synced back into release');
   assert.equal(fileOnBranch(dir, 'main', 'Greeting.swift'), 'let hello = "hi"\n');
 
-  const published = JSON.parse(readFileSync(join(dir, '.app-dev-mcp.state.json'), 'utf-8')).published[0];
-  assert.equal(published.tag, 'v1.1.0');
-  assert.equal(published.strategy, 'small');
+  assert.match(git(dir, 'tag', '-l', '--format=%(contents)', 'v1.1.0'), /Strategy: small\nSource: release\n/);
+  assert.deepEqual(readState(dir).candidates, [], 'a shipped version is no longer in progress');
 });
 
 test('small: hotfix branches from main, tags, and syncs back into release', async () => {
@@ -109,7 +104,7 @@ test('small: hotfix branches from main, tags, and syncs back into release', asyn
   git(dir, 'commit', '-m', 'fix: stop crashing at startup');
   commitReleaseNotes(dir, 'hotfix/1.0.1', 'Fixes a crash at startup.\n');
 
-  const finished = await finishHotfix(await ctxFor(dir), { name: 'startup crash', version: '1.0.1' });
+  const finished = await finishHotfix(await ctxFor(dir), { name: 'startup crash', version: '1.0.1', appStoreLive: true });
   assert.match(finished, /tagged "v1\.0\.1"/);
 
   assert.ok(tags(dir).includes('v1.0.1'));

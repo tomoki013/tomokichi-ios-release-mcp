@@ -1,206 +1,108 @@
-import {
-  getCombinedCiStatus,
-  isValidSemver,
-  isVersionGreater,
-  tagForVersion,
-  versionFromTag,
-  highestVersionTag,
-  type ValidationCheck,
-} from '@app-dev/git-core';
-import { GITHUB_TOKEN_HINT, resolveGitHubClient, type ProjectContext } from './context.js';
+import { compareSemver, isValidSemver, readAppVersion, tagForVersion, versionFromTag } from '@app-dev/git-core';
+import { latestProductionTag } from './branches.js';
+import type { ProjectContext } from './context.js';
+import type { Check } from './result.js';
 
 const SECRET_FILE_PATTERNS = [
-  /(^|\/)\.env(\..+)?$/i,
+  /(^|\/)\.env(\.(?!example$|sample$|template$)[^/]+)?$/i,
   /\.p12$/i,
   /\.mobileprovision$/i,
-  /^AuthKey_.+\.p8$/i,
+  /(^|\/)AuthKey_[^/]+\.p8$/i,
   /(^|\/)GoogleService-Info\.plist$/i,
   /\.keystore$/i,
-  /(^|\/)id_rsa$/,
+  /(^|\/)id_(rsa|ed25519|ecdsa)$/,
 ];
 
-export async function cleanWorktreeCheck(ctx: ProjectContext): Promise<ValidationCheck> {
+export async function cleanWorktreeCheck(ctx: ProjectContext): Promise<Check> {
   const tree = await ctx.git.workingTreeStatus();
-  return {
-    id: 'clean_worktree',
-    label: 'clean working tree',
-    ok: tree.clean || !ctx.config.release.requireCleanWorktree,
-    severity: 'error',
-    detail: tree.clean
-      ? undefined
-      : `${tree.staged.length + tree.modified.length + tree.notAdded.length} uncommitted change(s)`,
-  };
+  const count = new Set([...tree.staged, ...tree.modified, ...tree.untracked, ...tree.conflicted]).size;
+  return { id: 'clean_worktree', label: 'clean working tree', ok: tree.clean, severity: 'error', detail: tree.clean ? undefined : `${count} uncommitted change(s)` };
 }
 
-/** Semver shape, no existing tag (local or remote), and strictly newer than the published version. */
-export async function versionChecks(ctx: ProjectContext, version: string): Promise<ValidationCheck[]> {
-  const checks: ValidationCheck[] = [];
+/** Semver shape, no existing tag (local or on origin), and newer than the published version. */
+export async function versionChecks(ctx: ProjectContext, version: string): Promise<Check[]> {
   const valid = isValidSemver(version);
-  checks.push({
-    id: 'version_valid',
-    label: 'target version is valid semver',
-    ok: valid,
-    severity: 'error',
-    detail: valid ? undefined : `"${version}" is not in the form x.y.z`,
-  });
+  const checks: Check[] = [
+    {
+      id: 'version_valid',
+      label: 'target version is valid semver',
+      ok: valid,
+      severity: 'error',
+      detail: valid ? undefined : `"${version}" is not in the form x.y.z`,
+    },
+  ];
   if (!valid) return checks;
 
   const tag = tagForVersion(version);
-  const [localTag, remoteTag] = await Promise.all([ctx.git.tagExists(tag), ctx.git.remoteTagExists(tag)]);
+  const taken = [
+    (await ctx.git.localTagCommit(tag)) && 'locally',
+    (await ctx.git.hasRemote()) && (await ctx.git.remoteTagCommit(tag)) && 'on origin',
+  ].filter(Boolean);
   checks.push({
     id: 'tag_available',
     label: `production tag "${tag}" is not taken`,
-    ok: !localTag && !remoteTag,
+    ok: taken.length === 0,
     severity: 'error',
-    detail:
-      localTag || remoteTag
-        ? `"${tag}" already exists ${localTag && remoteTag ? 'locally and on origin' : localTag ? 'locally' : 'on origin'} — a published tag is never overwritten`
-        : undefined,
+    detail: taken.length ? `"${tag}" already exists ${taken.join(' and ')} — a published tag is never overwritten` : undefined,
   });
 
-  const currentTag = highestVersionTag(await ctx.git.listTags());
-  const currentVersion = currentTag ? versionFromTag(currentTag) : null;
-  if (currentVersion) {
-    checks.push({
-      id: 'version_increases',
-      label: `version is newer than the published ${currentVersion}`,
-      ok: isVersionGreater(version, currentVersion),
-      severity: 'error',
-      detail: isVersionGreater(version, currentVersion) ? undefined : `published version is ${currentVersion}`,
-    });
+  const lastTag = await latestProductionTag(ctx);
+  const published = lastTag ? versionFromTag(lastTag) : null;
+  if (published && published !== version) {
+    const newer = compareSemver(version, published) > 0;
+    checks.push({ id: 'version_increases', label: `version is newer than the published ${published}`, ok: newer, severity: 'error' });
   }
   return checks;
 }
 
-export async function ciCheck(ctx: ProjectContext, branch: string): Promise<ValidationCheck> {
-  if (!ctx.config.release.requireCi) {
-    return { id: 'ci_passing', label: 'CI passing', ok: true, severity: 'warning', detail: 'CI requirement disabled in config' };
+/** The version in the Xcode project is what App Store Connect will see; a mismatch means the build is not this release. */
+export async function appVersionCheck(ctx: ProjectContext, commit: string, version: string): Promise<Check> {
+  const base = { id: 'app_version', label: `Xcode project is at version ${version}` };
+  const { versions } = await readAppVersion(ctx.git, commit);
+  if (versions.length === 0) {
+    return { ...base, ok: false, severity: 'warning', detail: 'MARKETING_VERSION not found in the project files — check it yourself' };
   }
-  if (!ctx.githubToken) {
-    return {
-      id: 'ci_passing',
-      label: 'CI passing',
-      ok: false,
-      severity: 'warning',
-      detail: `no GitHub credentials — CI could not be checked (${GITHUB_TOKEN_HINT})`,
-    };
-  }
+  const ok = versions.some((v) => padVersion(v) === version);
+  return { ...base, ok, severity: 'error', detail: ok ? undefined : `MARKETING_VERSION is ${versions.join(', ')} — bump it on the branch being shipped` };
+}
+
+/** "1.4" and "1.4.0" are the same version to the App Store. */
+function padVersion(version: string): string {
+  return [...version.split('.'), '0', '0'].slice(0, Math.max(3, version.split('.').length)).join('.');
+}
+
+/**
+ * CI for the exact commit being released — a branch name would answer for
+ * whatever happens to be on origin. Missing GitHub access is a warning (local
+ * work must stay possible); a failed query is not, because then CI exists and
+ * its result is simply unknown.
+ */
+export async function ciCheck(ctx: ProjectContext, commit: string, branch: string): Promise<Check> {
+  const base = { id: 'ci_passing', label: `CI passing on "${branch}"` };
+  if (!ctx.config.release.requireCi) return { ...base, ok: true, severity: 'warning', detail: 'requirement disabled in config (release.requireCi)' };
+  if (!ctx.github) return { ...base, ok: false, severity: 'warning', detail: `not checked: ${ctx.githubUnavailable}` };
   try {
-    const github = await resolveGitHubClient(ctx);
-    const ci = await getCombinedCiStatus(github, branch);
+    const ci = await ctx.github.ciStatus(commit);
+    const bad = ci.checks.filter((c) => c.state !== 'success').map((c) => `${c.name}: ${c.state}`);
     return {
-      id: 'ci_passing',
-      label: `CI passing on "${branch}"`,
+      ...base,
       ok: ci.state === 'success',
       severity: 'error',
-      detail: ci.totalCount === 0 ? 'no CI checks found — push your commits first' : ci.state,
+      detail: ci.state === 'none' ? `no CI result for ${commit.slice(0, 7)}` : bad.length ? bad.join(', ') : undefined,
     };
   } catch (err: any) {
-    return { id: 'ci_passing', label: 'CI passing', ok: false, severity: 'warning', detail: err.message };
+    return { ...base, ok: false, severity: 'error', detail: `could not be read from GitHub — ${err.message}` };
   }
 }
 
-/** Flags credentials that look like they were committed in the range being released. */
-export async function secretsCheck(ctx: ProjectContext, range: string): Promise<ValidationCheck> {
-  let files: string[] = [];
-  try {
-    const raw = await ctx.git.raw(['diff', '--name-only', range]);
-    files = raw.split('\n').map((f) => f.trim()).filter(Boolean);
-  } catch {
-    return { id: 'no_committed_secrets', label: 'no credential files in this release', ok: true, severity: 'warning', detail: 'range could not be diffed' };
-  }
-  const suspicious = files.filter((f) => SECRET_FILE_PATTERNS.some((p) => p.test(f)));
+/** Flags files that look like credentials among those added or changed in this release. */
+export async function secretsCheck(ctx: ProjectContext, range: string): Promise<Check> {
+  const suspicious = (await ctx.git.changedFiles(range)).filter((f) => SECRET_FILE_PATTERNS.some((p) => p.test(f)));
   return {
     id: 'no_committed_secrets',
     label: 'no credential files in this release',
     ok: suspicious.length === 0,
     severity: 'error',
     detail: suspicious.length ? `looks like a committed secret: ${suspicious.join(', ')}` : undefined,
-  };
-}
-
-/** `.appstore/<locale>/whats_new.txt` — the App Store "What's New" text, as laid out by tomokichi-app-store-connect-mcp. */
-export const WHATS_NEW_PATH_RE = /^\.appstore\/[^/]+\/whats_new\.txt$/;
-
-export interface ReleaseNotesFile {
-  path: string;
-  content: string;
-}
-
-/**
- * "What's New" files that changed on `branch` since the last shipped version
- * (the highest vX.Y.Z tag, or the production branch when nothing is tagged
- * yet), with their content as it is on that branch. Empty files are dropped.
- */
-export async function changedReleaseNotes(ctx: ProjectContext, branch: string): Promise<{ since: string; files: ReleaseNotesFile[] } | null> {
-  const lastTag = highestVersionTag(await ctx.git.listTags());
-  const since = lastTag ?? ctx.strategy.productionBranch;
-  const range = lastTag ? `${lastTag}..${branch}` : `${since}...${branch}`;
-  let changed: string[];
-  try {
-    changed = (await ctx.git.raw(['diff', '--name-only', range])).split('\n').map((f) => f.trim()).filter(Boolean);
-  } catch {
-    return null;
-  }
-  const files: ReleaseNotesFile[] = [];
-  for (const path of changed.filter((f) => WHATS_NEW_PATH_RE.test(f))) {
-    const content = await ctx.git.raw(['show', `${branch}:${path}`]).catch(() => '');
-    if (content.trim()) files.push({ path, content: content.trim() });
-  }
-  return { since, files };
-}
-
-/**
- * Every App Store release carries a "What's New" text, and writing it after
- * the fact is how it ends up as "Bug fixes and improvements". So a release or
- * hotfix does not start until the notes for it exist on the branch being
- * shipped — either the SSOT files tomokichi-app-store-connect-mcp uploads, or (for repos
- * that keep notes in Markdown) a `## X.Y.Z` section in CHANGELOG.md.
- */
-export async function releaseNotesCheck(ctx: ProjectContext, branch: string, version?: string): Promise<ValidationCheck> {
-  const id = 'release_notes';
-  const label = 'App Store "What\'s New" written for this version';
-  if (!ctx.config.release.requireReleaseNotes) {
-    return { id, label, ok: true, severity: 'warning', detail: 'requirement disabled in config (release.requireReleaseNotes)' };
-  }
-
-  const notes = await changedReleaseNotes(ctx, branch);
-  if (!notes) return { id, label, ok: false, severity: 'warning', detail: `could not diff "${branch}" against the last release` };
-  if (notes.files.length > 0) {
-    return { id, label, ok: true, severity: 'error', detail: `${notes.files.map((f) => f.path).join(', ')} updated since ${notes.since}` };
-  }
-
-  if (version) {
-    const changelog = await ctx.git.raw(['show', `${branch}:CHANGELOG.md`]).catch(() => '');
-    if (hasVersionHeading(changelog, version)) {
-      return { id, label, ok: true, severity: 'error', detail: `CHANGELOG.md on "${branch}" has a ${version} section` };
-    }
-  }
-
-  return {
-    id,
-    label,
-    ok: false,
-    severity: 'error',
-    detail:
-      `.appstore/<locale>/whats_new.txt has not changed since ${notes.since}` +
-      (version ? ` and CHANGELOG.md has no "## ${version}" section` : '') +
-      ` — write what users get in this version and commit it on "${branch}" first`,
-  };
-}
-
-function hasVersionHeading(markdown: string, version: string): boolean {
-  const escaped = version.replace(/\./g, '\\.');
-  return new RegExp(`^##\\s*\\[?v?${escaped}\\]?(\\s|$)`, 'm').test(markdown);
-}
-
-export async function noActiveHotfixCheck(ctx: ProjectContext): Promise<ValidationCheck> {
-  const hotfixes = await ctx.git.listLocalBranchesWithPrefix(ctx.config.branches.hotfixPrefix);
-  return {
-    id: 'no_active_hotfix',
-    label: 'no hotfix in progress',
-    ok: hotfixes.length === 0,
-    severity: 'warning',
-    detail: hotfixes.length ? `in progress: ${hotfixes.join(', ')} — finish or land it first` : undefined,
   };
 }

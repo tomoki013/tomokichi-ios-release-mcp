@@ -6,8 +6,10 @@ import {
   checkoutSteps,
   generateCiYaml,
   MANAGED_MARKER_YAML,
+  READ_ONLY_PERMISSIONS,
   TEMPLATE_VERSION_YAML,
   traceabilityStep,
+  yamlScalar,
   type GeneratedFile,
 } from './templates.js';
 
@@ -21,7 +23,7 @@ export function largeWorkflows(project: DetectedProject, config: AppDevConfig): 
   const development = config.branches.development;
   const releasePrefix = config.branches.releasePrefix;
   const hotfixPrefix = config.branches.hotfixPrefix;
-  const releaseGlob = `'${releasePrefix}*'`;
+  const releaseGlob = `${releasePrefix}*`;
 
   return [
     {
@@ -42,7 +44,9 @@ name: Internal Build
 on:
   push:
     branches:
-      - ${development}
+      - ${yamlScalar(development)}
+
+${READ_ONLY_PERMISSIONS}
 
 jobs:
   internal:
@@ -68,7 +72,9 @@ name: Release Candidate
 on:
   push:
     branches:
-      - ${releaseGlob}
+      - ${yamlScalar(releaseGlob)}
+
+${READ_ONLY_PERMISSIONS}
 
 jobs:
   candidate:
@@ -100,7 +106,9 @@ on:
     types:
       - closed
     branches:
-      - ${production}
+      - ${yamlScalar(production)}
+
+${READ_ONLY_PERMISSIONS}
 
 jobs:
   production:

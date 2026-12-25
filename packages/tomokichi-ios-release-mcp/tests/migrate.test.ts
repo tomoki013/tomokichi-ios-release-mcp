@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { migrateStrategy } from '../src/tools/migrateStrategy.js';
-import { prepareRelease } from '../src/tools/prepareRelease.js';
-import { setupRepository } from '../src/tools/setupRepository.js';
+import { migrateStrategy, prepareRelease, setupRepository } from './tools.js';
 import { branchExists, commitAll, commitOn, createTestRepo, ctxFor, git, isMergedInto } from './helpers.js';
 
 async function smallRepo(): Promise<string> {

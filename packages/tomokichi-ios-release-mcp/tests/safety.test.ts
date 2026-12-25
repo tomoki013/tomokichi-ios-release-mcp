@@ -2,14 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { loadConfig } from '../src/core/config.js';
-import { doctor } from '../src/tools/doctor.js';
-import { finishRelease } from '../src/tools/finishRelease.js';
-import { getAppStatus } from '../src/tools/getAppStatus.js';
-import { prepareRelease } from '../src/tools/prepareRelease.js';
-import { setupRepository } from '../src/tools/setupRepository.js';
-import { startHotfix } from '../src/tools/startHotfix.js';
-import { syncRelease } from '../src/tools/syncRelease.js';
+import { doctor, finishRelease, getAppStatus, prepareRelease, setupRepository, startHotfix, syncRelease } from './tools.js';
 import { branchExists, commitAll, commitOn, createTestRepo, ctxFor, git, isMergedInto, tags } from './helpers.js';
 
 async function readyRepo(): Promise<string> {
@@ -41,15 +34,16 @@ test('safety: an already-used production tag is never reused', async () => {
   assert.match(output, /Not ready/);
 });
 
-test('safety: finish_release refuses to move an existing tag', async () => {
+test('safety: finish_release never moves an existing tag or ships what came after it', async () => {
   const dir = await readyRepo();
   const otherCommit = git(dir, 'rev-parse', 'main');
   git(dir, 'tag', '-a', 'v1.1.0', '-m', 'Release 1.1.0', otherCommit);
   commitOn(dir, 'release', 'More.swift', 'more\n', 'feat: more');
 
-  const output = await finishRelease(await ctxFor(dir), { version: '1.1.0' });
+  const output = await finishRelease(await ctxFor(dir), { version: '1.1.0', appStoreLive: true });
 
-  assert.match(output, /not taken/);
+  assert.match(output, /already published at/);
+  assert.equal(git(dir, 'rev-parse', 'main'), otherCommit, 'later work must not reach main');
   assert.equal(git(dir, 'rev-parse', 'v1.1.0^{commit}'), otherCommit, 'the published tag must not move');
 });
 
@@ -101,7 +95,7 @@ test('safety: release tools refuse to act on an unmanaged repository', async () 
 
   for (const output of [
     await prepareRelease(await ctxFor(dir), { version: '1.1.0' }),
-    await finishRelease(await ctxFor(dir), { version: '1.1.0' }),
+    await finishRelease(await ctxFor(dir), { version: '1.1.0', appStoreLive: true }),
     await syncRelease(await ctxFor(dir), {}),
     await startHotfix(await ctxFor(dir), { name: 'urgent' }),
   ]) {
@@ -118,9 +112,9 @@ test('safety: an invalid strategy in the config is reported, not silently accept
     JSON.stringify({ schemaVersion: 1, lifecycle: 'released', strategy: 'medium', platform: 'ios' }),
   );
 
-  const loaded = loadConfig(dir);
-  assert.equal(loaded.config.strategy, 'small');
-  assert.match(loaded.errors.join('\n'), /"strategy" must be "small" or "large"/);
+  assert.match((await ctxFor(dir)).configErrors.join('\n'), /"strategy" must be "small" or "large"/);
+  assert.match(await startHotfix(await ctxFor(dir), { name: 'urgent' }), /would be a guess/);
+  assert.ok(!branchExists(dir, 'hotfix/urgent'), 'nothing may be done with a strategy that had to be assumed');
 
   const status = await getAppStatus(await ctxFor(dir));
   assert.match(status, /must be "small" or "large"/);

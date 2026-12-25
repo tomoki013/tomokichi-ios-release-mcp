@@ -2,15 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createReleasePr } from '../src/tools/createReleasePr.js';
-import { doctor } from '../src/tools/doctor.js';
-import { finishHotfix } from '../src/tools/finishHotfix.js';
-import { finishRelease } from '../src/tools/finishRelease.js';
-import { getAppStatus } from '../src/tools/getAppStatus.js';
-import { prepareRelease } from '../src/tools/prepareRelease.js';
-import { setupRepository } from '../src/tools/setupRepository.js';
-import { startHotfix } from '../src/tools/startHotfix.js';
-import { syncRelease } from '../src/tools/syncRelease.js';
+import { createReleasePr, doctor, finishHotfix, finishRelease, getAppStatus, prepareRelease, setupRepository, startHotfix, syncRelease } from './tools.js';
 import { commitAll, commitOn, commitReleaseNotes, createTestRepo, ctxFor, git, isMergedInto } from './helpers.js';
 
 async function readyRepo(strategy: 'small' | 'large'): Promise<string> {
@@ -148,7 +140,7 @@ test('release notes: finish_hotfix opens no PR and merges nothing without them',
   git(dir, 'add', '.');
   git(dir, 'commit', '-m', 'fix: crash');
 
-  const output = await finishHotfix(await ctxFor(dir), { name: 'crash', version: '1.0.1' });
+  const output = await finishHotfix(await ctxFor(dir), { name: 'crash', version: '1.0.1', appStoreLive: true });
 
   assert.match(output, /✗ App Store "What's New"/);
   assert.ok(!isMergedInto(dir, 'hotfix/1.0.1', 'main'), 'the hotfix must not land without notes');
@@ -166,7 +158,7 @@ test('release notes: finish_release refuses to tag without them, and doctor warn
   const diagnosis = await doctor(await ctxFor(dir));
   assert.match(diagnosis, /\[release_notes_missing\] Candidate 1\.1\.0 on "release\/1\.1\.0"/);
 
-  const output = await finishRelease(await ctxFor(dir), { version: '1.1.0' });
+  const output = await finishRelease(await ctxFor(dir), { version: '1.1.0', appStoreLive: true });
   assert.match(output, /✗ App Store "What's New"/);
   assert.ok(!git(dir, 'tag', '--list').includes('v1.1.0'));
 });

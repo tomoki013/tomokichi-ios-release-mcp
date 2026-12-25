@@ -33,4 +33,6 @@ jobs:
           CHANGELOG_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
         run: pnpm run check:changelog
 
+      - run: pnpm run check:version
+
       - run: pnpm -r --if-present run test

@@ -1,91 +1,55 @@
-export interface RepoRef {
-  owner: string;
-  repo: string;
-}
-
-export interface GitHubContext extends RepoRef {
-  token: string;
-}
-
-export interface BranchStatus {
-  current: string;
-  tracking: string | null;
-  ahead: number;
-  behind: number;
-}
-
 export interface WorkingTreeStatus {
   clean: boolean;
   staged: string[];
   modified: string[];
-  notAdded: string[];
+  untracked: string[];
   conflicted: string[];
 }
 
 export interface CommitSummary {
   hash: string;
-  message: string;
-  authorName: string;
-  date: string;
+  subject: string;
 }
 
-export type CheckRunConclusion =
-  | 'success'
-  | 'failure'
-  | 'neutral'
-  | 'cancelled'
-  | 'skipped'
-  | 'timed_out'
-  | 'action_required'
-  | null;
+export type BranchState = 'missing' | 'local-only' | 'remote-only' | 'in-sync' | 'ahead' | 'behind' | 'diverged';
 
-export interface CombinedCiStatus {
-  state: 'success' | 'failure' | 'pending' | 'error' | 'unknown';
-  totalCount: number;
-  checks: Array<{
-    name: string;
-    status: string;
-    conclusion: CheckRunConclusion;
-    detailsUrl: string | null;
-  }>;
+/** A branch as it exists on both sides. `ahead`/`behind` are local relative to the remote. */
+export interface BranchRef {
+  branch: string;
+  local: string | null;
+  remote: string | null;
+  state: BranchState;
+  /** The newest commit of the branch; null when it is missing or the two sides diverged. */
+  tip: string | null;
+  ahead: number;
+  behind: number;
+}
+
+export type MergeTreeResult =
+  | { kind: 'clean'; tree: string; kept: string[] }
+  | { kind: 'conflict'; files: string[] }
+  | { kind: 'failed'; error: string };
+
+export interface CheckSummary {
+  name: string;
+  state: 'success' | 'failure' | 'pending';
+}
+
+export interface CiStatus {
+  /** "none" = nothing has reported on the commit. */
+  state: 'success' | 'failure' | 'pending' | 'none';
+  checks: CheckSummary[];
 }
 
 export interface PullRequestRef {
   number: number;
   url: string;
   title: string;
-  state: 'open' | 'closed';
-  merged: boolean;
-  head: string;
-  base: string;
+  headSha: string;
+  mergeCommit: string | null;
 }
 
-export interface WorkflowRunSummary {
-  id: number;
-  name: string;
-  status: string;
-  conclusion: string | null;
-  headBranch: string;
-  event: string;
-  url: string;
-  createdAt: string;
-}
-
-export interface ValidationResult {
-  ok: boolean;
-  checks: ValidationCheck[];
-}
-
-export interface ValidationCheck {
-  id: string;
-  label: string;
-  ok: boolean;
-  detail?: string;
-  severity: 'error' | 'warning';
-}
-
-/** Result of an in-memory merge probe — no refs or working tree touched. */
-export interface MergePreview {
-  state: 'clean' | 'conflict' | 'up-to-date' | 'unknown';
-  conflictingFiles: string[];
-}
+export type BranchProtection =
+  | { kind: 'protected'; gaps: string[] }
+  | { kind: 'unprotected' }
+  | { kind: 'branch-missing' };

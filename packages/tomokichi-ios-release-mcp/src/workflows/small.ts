@@ -6,8 +6,10 @@ import {
   checkoutSteps,
   generateCiYaml,
   MANAGED_MARKER_YAML,
+  READ_ONLY_PERMISSIONS,
   TEMPLATE_VERSION_YAML,
   traceabilityStep,
+  yamlScalar,
   type GeneratedFile,
 } from './templates.js';
 
@@ -38,7 +40,9 @@ on:
     types:
       - closed
     branches:
-      - ${production}
+      - ${yamlScalar(production)}
+
+${READ_ONLY_PERMISSIONS}
 
 jobs:
   release:
