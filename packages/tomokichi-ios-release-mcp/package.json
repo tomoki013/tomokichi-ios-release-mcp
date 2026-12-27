@@ -19,13 +19,13 @@
   },
   "dependencies": {
     "@app-dev/git-core": "workspace:^",
-    "@modelcontextprotocol/sdk": "^1.11.0",
-    "js-yaml": "^4.1.0",
-    "zod": "^3.23.8"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "js-yaml": "^4.3.3",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
-    "typescript": "^5.6.3",
-    "@types/node": "^22.10.2",
-    "@types/js-yaml": "^4.0.9"
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.20.1",
+    "typescript": "^5.9.3"
   }
 }
