@@ -32,8 +32,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm run typecheck
+      # The workspace imports the declarations emitted by git-core.
       - run: pnpm run build
+      - run: pnpm run typecheck
 
       # A source change without a CHANGELOG entry fails the build.
       - name: Require CHANGELOG entry
