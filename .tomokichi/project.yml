@@ -3,11 +3,11 @@ project:
   name: tomokichi-ios-release-mcp
   type: mcp
   owner: tomokichi
+  platforms: ["mcp"]
 repository:
   default_branch: main
 mcp:
   allowed:
-    - tomokichi-dev-rules-mcp
     - tomokichi-ios-release-mcp
 checks:
   required:
@@ -18,3 +18,5 @@ checks:
     - dependency-scan
     - diff
 maturity: development
+capabilities:
+  mcpProvider: ["local"]
