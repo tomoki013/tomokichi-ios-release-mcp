@@ -56,3 +56,5 @@ Small / Large の 2 Strategy を 1 つの MCP サーバー内に持つ。
 初回 App Store Release 完了時点で `setup_repository` により管理下へ移行する。
 
 詳細は [README.md](README.md) を参照。
+
+開発時は tomoki013/tomokichi-development-rules の審査済み固定版の governance/v1/ADOPTION.md を読み、正本ルートから node governance/v1/dev.mjs doctor OWNER/REPO を実行する。PJの共通判断をそのファイルとCLIに集約する。開始・終了は同手順のstartとfinishで確認する。登録不明、未実行、権限不明は保留。対象SHAの公開はOwnerの別判断。
