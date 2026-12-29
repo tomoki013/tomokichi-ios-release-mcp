@@ -40,8 +40,13 @@ jobs:
             abort "missing checks" unless %w[diff secret-scan dependency-scan].all? { |check| checks.include?(check) }
             abort "repeated check" unless checks.uniq == checks
           '
-      - name: Dependency review
-        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48
-        with:
-          fail-on-severity: high
-          comment-summary-in-pr: never
+      - name: Review dependency changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/osv-scanner"
+          curl --fail --silent --show-error --location --retry 2 --proto '=https' --output "$binary" https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64
+          echo "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f  $binary" | sha256sum -c -
+          chmod +x "$binary"
+          test -s pnpm-lock.yaml
+          "$binary" scan source --lockfile=pnpm-lock.yaml
