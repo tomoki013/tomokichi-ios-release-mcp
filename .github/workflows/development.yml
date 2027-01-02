@@ -28,6 +28,11 @@ jobs:
           test "$(git rev-parse HEAD^1)" = "$BASE"
           test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
           git diff --check "$BASE" HEAD
+      - name: Verify fixed Development Rules exports
+        run: |
+          set -eu
+          echo '4d85eb921e2e2d9e68db02e8fd8fb820c64859e8ea13752e58a006f241729d97  .tomokichi/contract.mjs' | sha256sum --check --strict -
+          echo 'c474224fd83689af583ae61568e4981eaec5151fb2f060d7b4f3da4f41b8e65d  .tomokichi/scan.mjs' | sha256sum --check --strict -
       - name: Secret scan
         run: node .tomokichi/scan.mjs
       - name: Check project identity and declared checks
